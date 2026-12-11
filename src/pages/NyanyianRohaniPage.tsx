@@ -93,6 +93,13 @@ function getHymnCodeLabel(hymn: Hymn): string {
   return hymn.codeLabel || String(hymn.number);
 }
 
+function isArchivalIndexOnlyHymn(hymn: Hymn): boolean {
+  return (
+    hymn.verses.length === 1 &&
+    /belum tersedia di arsip digital publik/i.test(hymn.verses[0]?.text || '')
+  );
+}
+
 function scoreHymnMatch(
   hymn: Hymn,
   parsed: ParsedHymnQuery,
@@ -503,7 +510,7 @@ export const NyanyianRohaniPage: React.FC = () => {
                       </p>
                     </div>
                     <span className="shrink-0 text-[11px] text-stone-400">
-                      {hymn.verses.length} bait
+                      {isArchivalIndexOnlyHymn(hymn) ? 'Indeks judul' : `${hymn.verses.length} bait`}
                     </span>
                   </button>
                 );
@@ -533,20 +540,31 @@ export const NyanyianRohaniPage: React.FC = () => {
               <div
                 className={`mt-6 space-y-6 font-reading text-stone-800 dark:text-stone-200 ${readingTextClass}`}
               >
-                {activeHymn.verses.map((verse) => (
-                  <div key={verse.number} className="flex gap-3.5">
-                    <span className="font-tabular pt-1 text-sm font-bold text-[#7F1D1D] dark:text-amber-400">
-                      {verse.number}.
-                    </span>
-                    <p className="whitespace-pre-line">
-                      {includeLyrics && highlightTextTerm ? (
-                        <HighlightMatch text={verse.text} highlight={highlightTextTerm} />
-                      ) : (
-                        verse.text
-                      )}
+                {isArchivalIndexOnlyHymn(activeHymn) ? (
+                  <div className="rounded-2xl bg-[#F4F6F9] p-5 font-sans text-sm leading-relaxed text-stone-600 dark:bg-[#1E232D] dark:text-stone-300">
+                    <p className="font-semibold text-stone-900 dark:text-stone-100">
+                      {activeHymn.book} No. {getHymnCodeLabel(activeHymn)} — {activeHymn.title}
+                    </p>
+                    <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                      Nomor dan judul lagu ini terdaftar sesuai indeks resmi buku {BOOK_FULL_NAMES[activeHymn.book]}. Syair lengkap belum tersedia di arsip digital publik dan dapat dilengkapi sewaktu-waktu oleh admin melalui menu Pengelolaan Nyanyian.
                     </p>
                   </div>
-                ))}
+                ) : (
+                  activeHymn.verses.map((verse) => (
+                    <div key={verse.number} className="flex gap-3.5">
+                      <span className="font-tabular pt-1 text-sm font-bold text-[#7F1D1D] dark:text-amber-400">
+                        {verse.number}.
+                      </span>
+                      <p className="whitespace-pre-line">
+                        {includeLyrics && highlightTextTerm ? (
+                          <HighlightMatch text={verse.text} highlight={highlightTextTerm} />
+                        ) : (
+                          verse.text
+                        )}
+                      </p>
+                    </div>
+                  ))
+                )}
 
                 {activeHymn.chorus && (
                   <div className="rounded-2xl bg-amber-50/80 p-4 dark:bg-amber-950/25">

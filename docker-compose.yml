@@ -1,0 +1,59 @@
+name: gpi-getsemani-portal
+
+services:
+  gpi-getsemani:
+    container_name: gpi-getsemani-portal
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: gpi-getsemani-portal:latest
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/app/data
+      # Opsional: isi sandi server Anda di sini, atau kosongkan untuk membuat sandi saat aktivasi pertama di Dashboard
+      - ADMIN_PASSCODE=
+    volumes:
+      # Semua database JSON & foto galeri tersimpan langsung di folder CasaOS STB
+      - /DATA/AppData/gpi-getsemani/data:/app/data
+    x-casaos:
+      envs:
+        - container: ADMIN_PASSCODE
+          description:
+            en_us: Admin passcode for saving portal data & uploading media to CasaOS disk
+            id_id: Sandi server admin untuk menyimpan data & mengunggah foto ke disk CasaOS
+      volumes:
+        - container: /app/data
+          description:
+            en_us: Persistent storage for portal JSON database and uploaded photos
+            id_id: Penyimpanan permanen database portal & foto kegiatan jemaat
+      ports:
+        - container: "3000"
+          description:
+            en_us: Web Portal UI Port
+            id_id: Port Web Portal Jemaat
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+    - arm
+  main: gpi-getsemani
+  description:
+    en_us: GPI Getsemani Sorong Congregation Portal (Self-Hosted on CasaOS STB)
+    id_id: Portal Informasi Jemaat GPI Getsemani Sorong (Berjalan Mandiri di CasaOS STB)
+  tagline:
+    en_us: Self-hosted Church Portal with local STB file storage
+    id_id: Portal Gereja Mandiri dengan penyimpanan lokal di STB CasaOS
+  developer: GPI Getsemani Sorong
+  author: GPI Getsemani Sorong
+  icon: http://localhost:3000/pwa-192x192.png
+  title:
+    en_us: GPI Getsemani Portal
+    id_id: Portal GPI Getsemani
+  category: Self-Hosted
+  port_map: "3000"
+  index: /

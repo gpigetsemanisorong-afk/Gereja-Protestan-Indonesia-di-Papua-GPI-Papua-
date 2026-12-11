@@ -46,6 +46,8 @@ const ROUTE_TITLES: Record<PageRoute, string> = {
   alkitab: 'Alkitab',
   layanan: 'Kotak Doa & Layanan Jemaat',
   'kotak-doa': 'Kotak Doa & Layanan Jemaat',
+  'perangkat-pelayan': 'Perangkat Pelayan Jemaat',
+  galeri: 'Galeri Kegiatan Jemaat',
   keuangan: 'Laporan Keuangan',
   statistik: 'Data & Statistik',
   profil: 'Profil & Kontak',

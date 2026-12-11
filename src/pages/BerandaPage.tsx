@@ -3,12 +3,14 @@ import {
   BarChart3,
   BookText,
   CalendarDays,
+  Camera,
   Church,
   FileText,
   HeartHandshake,
   Info,
   Layers,
   Share2,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
@@ -55,9 +57,21 @@ const MENU_ITEMS: {
   },
   {
     id: 'kotak-doa',
-    title: 'Kotak Doa & Layanan Jemaat',
+    title: 'Kotak Doa & Layanan',
     icon: HeartHandshake,
     accentClass: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300',
+  },
+  {
+    id: 'perangkat-pelayan',
+    title: 'Perangkat Pelayan',
+    icon: Users,
+    accentClass: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300',
+  },
+  {
+    id: 'galeri',
+    title: 'Galeri Kegiatan',
+    icon: Camera,
+    accentClass: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/15 dark:text-pink-300',
   },
   {
     id: 'keuangan',
@@ -154,39 +168,83 @@ export const BerandaPage: React.FC = () => {
                 {data.profile.weeklyVerse.imageUrl && (
                   <img
                     src={data.profile.weeklyVerse.imageUrl}
-                    alt="Latar Ayat Harian"
+                    alt="Latar Ayat Minggu Ini"
                     className="absolute inset-0 h-full w-full object-cover opacity-20 pointer-events-none"
                   />
                 )}
                 <div className="relative z-10">
-                  <p className="text-xs font-semibold text-amber-300">
-                    Ayat Harian · {getFormattedWitDate()} · {getTodayDailyVerse().ref}
-                  </p>
-                  <p className="mt-1 font-reading text-sm leading-relaxed text-stone-100 sm:text-[15px]">
-                    {getTodayDailyVerse().text}
-                  </p>
+                  {(() => {
+                    const hasWeeklyVerse = Boolean(
+                      data.profile.weeklyVerse?.ref?.trim() &&
+                        data.profile.weeklyVerse?.text?.trim()
+                    );
+                    const activeVerse = hasWeeklyVerse
+                      ? data.profile.weeklyVerse
+                      : getTodayDailyVerse();
+                    return (
+                      <>
+                        <p className="text-xs font-semibold text-amber-300">
+                          {hasWeeklyVerse ? 'Ayat Minggu Ini' : 'Ayat Harian'} ·{' '}
+                          {getFormattedWitDate()} · {activeVerse.ref}
+                        </p>
+                        <p className="mt-1 font-reading text-sm leading-relaxed text-stone-100 sm:text-[15px]">
+                          {activeVerse.text}
+                        </p>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
-              <div className="mt-5 flex flex-wrap items-center gap-2.5">
+              {/* Ringkasan Ibadah Minggu Terkini */}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-3 backdrop-blur-xs">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                    {data.liturgy.sundayName} · {data.liturgy.date}
+                  </p>
+                  <p className="mt-0.5 text-sm font-bold text-white">
+                    Tema: {data.liturgy.theme}
+                  </p>
+                  <p className="mt-0.5 text-xs text-stone-200/90">
+                    Bacaan: {data.liturgy.scriptureReading} · Pelayan Firman:{' '}
+                    {data.liturgy.preacher}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRoute('tata-ibadah')}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/15 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/25 cursor-pointer shrink-0"
+                >
+                  <Church className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Buka Tata Ibadah</span>
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
-                    const todayVerse = getTodayDailyVerse();
+                    const hasWeeklyVerse = Boolean(
+                      data.profile.weeklyVerse?.ref?.trim() &&
+                        data.profile.weeklyVerse?.text?.trim()
+                    );
+                    const activeVerse = hasWeeklyVerse
+                      ? data.profile.weeklyVerse
+                      : getTodayDailyVerse();
                     void handleQuickShare(
                       buildBibleVerseSharePayload(
-                        todayVerse.ref,
-                        todayVerse.text,
+                        activeVerse.ref,
+                        activeVerse.text,
                         data.profile.name,
                         data.profile.weeklyVerse.imageUrl
                       ),
-                      `Ayat Harian ${todayVerse.ref} siap dibagikan.`
+                      `Ayat ${activeVerse.ref} siap dibagikan.`
                     );
                   }}
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-amber-400 px-5 py-2.5 text-xs font-bold text-stone-950 transition-all hover:bg-amber-300 active:scale-[0.98] sm:text-sm cursor-pointer shadow-sm"
                 >
                   <Share2 className="h-4 w-4" />
-                  <span>Bagikan Ayat Harian</span>
+                  <span>Bagikan Ayat Minggu Ini</span>
                 </button>
               </div>
             </div>

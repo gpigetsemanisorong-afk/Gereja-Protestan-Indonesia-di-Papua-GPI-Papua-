@@ -57,7 +57,7 @@ export function buildBibleVerseSharePayload(
   const origin =
     typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
       ? window.location.origin
-      : 'https://gereja-protestan-indonesia-di-papua.vercel.app';
+      : 'https://getsemanisorong.web.id';
   const url = `${origin}/?ref=ayat-minggu-ini`;
   return {
     title: `${reference} — ${churchName}`,

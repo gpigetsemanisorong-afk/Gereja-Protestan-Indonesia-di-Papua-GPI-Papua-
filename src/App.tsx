@@ -12,6 +12,8 @@ import { WartaJemaatPage } from './pages/WartaJemaatPage';
 import { NyanyianRohaniPage } from './pages/NyanyianRohaniPage';
 import { AlkitabPage } from './pages/AlkitabPage';
 import { KotakDoaLayananPage } from './pages/KotakDoaLayananPage';
+import { GaleriKegiatanPage } from './pages/GaleriKegiatanPage';
+import { PerangkatPelayanPage } from './pages/PerangkatPelayanPage';
 import { LaporanKeuanganPage } from './pages/LaporanKeuanganPage';
 import { DataStatistikPage } from './pages/DataStatistikPage';
 import { ProfilKontakPage } from './pages/ProfilKontakPage';
@@ -41,6 +43,10 @@ const PortalShell: React.FC = () => {
         return <KotakDoaLayananPage initialTab="Lapor Sakit" />;
       case 'kotak-doa':
         return <KotakDoaLayananPage initialTab="Kotak Doa" />;
+      case 'perangkat-pelayan':
+        return <PerangkatPelayanPage />;
+      case 'galeri':
+        return <GaleriKegiatanPage />;
       case 'keuangan':
         return <LaporanKeuanganPage />;
       case 'statistik':

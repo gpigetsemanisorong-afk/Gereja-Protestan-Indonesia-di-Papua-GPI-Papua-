@@ -11,6 +11,7 @@ import {
   testFirestoreConnection,
   updatePrayerRequestInFirestore,
 } from '../services/prayerBoxService';
+import { submitPrayerToServer } from '../services/localServerApi';
 import { PrayerRequest, PrayerStatus } from '../types/church';
 
 const MY_PRAYERS_STORAGE_KEY = 'gpi_getsemani_my_prayers_v1';
@@ -150,6 +151,12 @@ export function usePrayerBox(enableAdminSubscription = false) {
         ...prev,
         prayerRequests: [prayer, ...(prev.prayerRequests || [])],
       }));
+
+      // Simpan juga ke penyimpanan lokal server CasaOS
+      const localRes = await submitPrayerToServer({ ...sanitized, id: prayer.id });
+      if (localRes.ok && !savedToCloud) {
+        warning = 'Tersimpan ke server lokal CasaOS untuk ditindaklanjuti Majelis.';
+      }
 
       setMySentPrayers((prev) => {
         const next = [prayer, ...prev].slice(0, 30);

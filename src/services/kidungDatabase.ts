@@ -4,7 +4,7 @@ const DB_NAME = 'gpi_getsemani_kidung_db';
 const DB_VERSION = 1;
 const STORE_HYMNS = 'hymns';
 const STORE_META = 'meta';
-const DATASET_VERSION = '2026-11-full-v1';
+const DATASET_VERSION = '2026-12-full-v2';
 
 const LEGACY_SAMPLE_IDS = new Set([
   'nr-1',

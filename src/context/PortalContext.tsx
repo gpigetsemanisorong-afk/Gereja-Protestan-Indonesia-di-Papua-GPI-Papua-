@@ -29,6 +29,16 @@ import {
   loadSheetsOfflineCache,
   saveSheetsOfflineCache,
 } from '../services/googleSheetsService';
+import {
+  claimServerAdminPasscode,
+  clearServerBearerToken,
+  fetchServerAuthStatus,
+  fetchServerPortalData,
+  getServerBearerToken,
+  loginServerAdmin,
+  saveServerPortalData,
+  ServerAuthStatus,
+} from '../services/localServerApi';
 
 const STORAGE_KEY = 'gpi_getsemani_portal_data_v1';
 const THEME_KEY = 'gpi_getsemani_theme_v1';
@@ -87,6 +97,16 @@ interface PortalContextValue {
     syncPatch?: Partial<WorkspaceSyncConfig>;
   }) => void;
   refreshLogoFromDrive: () => Promise<void>;
+  // CasaOS / Local Server Storage
+  serverStatus: ServerAuthStatus;
+  isServerAuthenticated: boolean;
+  serverSaveState: 'idle' | 'saving' | 'saved' | 'local-only' | 'error';
+  serverSaveError: string | null;
+  lastSavedAt: string | null;
+  claimCasaOsStorage: (passcode: string) => Promise<{ ok: boolean; error?: string }>;
+  unlockCasaOsStorage: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  saveNowToCasaOs: () => Promise<{ ok: boolean; error?: string }>;
+  refreshFromServer: () => Promise<void>;
 }
 
 const PortalContext = createContext<PortalContextValue | null>(null);
@@ -257,8 +277,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [focusAdminLogin, setFocusAdminLogin] = useState(false);
+  const [serverStatus, setServerStatus] = useState<ServerAuthStatus>({
+    online: false,
+    envConfigured: false,
+    claimed: false,
+    ready: false,
+  });
+  const [isServerAuthenticated, setIsServerAuthenticated] = useState(false);
+  const [serverSaveState, setServerSaveState] = useState<
+    'idle' | 'saving' | 'saved' | 'local-only' | 'error'
+  >('idle');
+  const [serverSaveError, setServerSaveError] = useState<string | null>(null);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
 
+  const dataRef = useRef<PortalDataState>(data);
+  dataRef.current = data;
+  const hasLocalUnsavedEditsRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
+  const serverSaveTimerRef = useRef<number | null>(null);
 
   const openMenuSheet = useCallback((focusLogin = false) => {
     setFocusAdminLogin(focusLogin);
@@ -315,17 +351,94 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => unsub();
   }, []);
 
-  const setRoute = useCallback((nextRoute: PageRoute) => {
-    setRouteState(nextRoute);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
   const persistData = useCallback((nextData: PortalDataState) => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(nextData));
     } catch {
-      // ignore quota issues
+      try {
+        const trimmed: PortalDataState = {
+          ...nextData,
+          activityLogs: (nextData.activityLogs || []).slice(0, 25),
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+      } catch {
+        // ignore quota issues when browser storage is full
+      }
     }
+  }, []);
+
+  const mergeServerDataIntoState = useCallback(
+    (serverData: Partial<PortalDataState>) => {
+      setData((prev) => {
+        const merged: PortalDataState = {
+          ...prev,
+          ...serverData,
+          profile: {
+            ...prev.profile,
+            ...(serverData.profile || {}),
+            weeklyVerse: {
+              ...prev.profile.weeklyVerse,
+              ...(serverData.profile?.weeklyVerse || {}),
+            },
+          },
+          syncConfig: {
+            ...prev.syncConfig,
+            ...(serverData.syncConfig || {}),
+          },
+          liturgy: {
+            ...prev.liturgy,
+            ...(serverData.liturgy || {}),
+          },
+          adminAccounts: prev.adminAccounts,
+        };
+        dataRef.current = merged;
+        persistData(merged);
+        return merged;
+      });
+    },
+    [persistData]
+  );
+
+  const refreshFromServer = useCallback(async () => {
+    const [status, portalRes] = await Promise.all([
+      fetchServerAuthStatus(),
+      fetchServerPortalData(),
+    ]);
+    setServerStatus(status);
+    if (portalRes.exists && portalRes.data && !hasLocalUnsavedEditsRef.current) {
+      mergeServerDataIntoState(portalRes.data);
+    }
+  }, [mergeServerDataIntoState]);
+
+  // Hydrate portal data & storage status from CasaOS local server on mount
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [status, portalRes] = await Promise.all([
+        fetchServerAuthStatus(),
+        fetchServerPortalData(),
+      ]);
+      if (!active) return;
+      setServerStatus(status);
+      if (portalRes.exists && portalRes.data) {
+        mergeServerDataIntoState(portalRes.data);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [mergeServerDataIntoState]);
+
+  // Keep congregation view fresh when switching back to browser tab or leaving dashboard
+  useEffect(() => {
+    if (route !== 'dashboard' && !hasLocalUnsavedEditsRef.current) {
+      void refreshFromServer();
+    }
+  }, [route, refreshFromServer]);
+
+  const setRoute = useCallback((nextRoute: PageRoute) => {
+    setRouteState(nextRoute);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const performBackgroundSync = useCallback(
@@ -349,18 +462,18 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             token
           );
         }
-        setData((curr) => {
-          const updated: PortalDataState = {
-            ...curr,
-            syncConfig: {
-              ...curr.syncConfig,
-              driveBackupFileId: driveRes.fileId,
-              lastSyncedAt: new Date().toISOString(),
-            },
-          };
-          persistData(updated);
-          return updated;
-        });
+        const curr = dataRef.current;
+        const updated: PortalDataState = {
+          ...curr,
+          syncConfig: {
+            ...curr.syncConfig,
+            driveBackupFileId: driveRes.fileId,
+            lastSyncedAt: new Date().toISOString(),
+          },
+        };
+        dataRef.current = updated;
+        persistData(updated);
+        setData(updated);
       } catch (err) {
         console.error('Auto-sync error:', err);
       } finally {
@@ -370,21 +483,57 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [persistData]
   );
 
+  const flushServerSave = useCallback(async (snapshot: PortalDataState) => {
+    if (!getServerBearerToken()) {
+      hasLocalUnsavedEditsRef.current = true;
+      setServerSaveState((prev) => (prev === 'error' ? prev : 'local-only'));
+      return;
+    }
+    setServerSaveState('saving');
+    setServerSaveError(null);
+    const res = await saveServerPortalData(snapshot);
+    if (res.ok) {
+      hasLocalUnsavedEditsRef.current = false;
+      setServerSaveState('saved');
+      setServerSaveError(null);
+      setLastSavedAt(new Date().toISOString());
+    } else {
+      hasLocalUnsavedEditsRef.current = true;
+      if (!getServerBearerToken()) {
+        setIsServerAuthenticated(false);
+      }
+      setServerSaveState('error');
+      setServerSaveError(res.error || 'Gagal menyimpan perubahan ke server.');
+    }
+  }, []);
+
   const updateData = useCallback(
     (updater: (prev: PortalDataState) => PortalDataState) => {
-      setData((prev) => {
-        const next = updater(prev);
-        persistData(next);
-        if (getWorkspaceAccessToken() && next.syncConfig.autoSyncEnabled) {
-          if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-          syncTimerRef.current = window.setTimeout(() => {
-            performBackgroundSync(next);
-          }, 1800);
-        }
-        return next;
-      });
+      const next = updater(dataRef.current);
+      dataRef.current = next;
+      setData(next);
+      persistData(next);
+      setLastSavedAt(new Date().toISOString());
+
+      if (getServerBearerToken()) {
+        setServerSaveState('saving');
+        if (serverSaveTimerRef.current) window.clearTimeout(serverSaveTimerRef.current);
+        serverSaveTimerRef.current = window.setTimeout(() => {
+          void flushServerSave(dataRef.current);
+        }, 250);
+      } else {
+        hasLocalUnsavedEditsRef.current = true;
+        setServerSaveState(serverStatus.online ? 'local-only' : 'saved');
+      }
+
+      if (getWorkspaceAccessToken() && next.syncConfig.autoSyncEnabled) {
+        if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = window.setTimeout(() => {
+          void performBackgroundSync(dataRef.current);
+        }, 1800);
+      }
     },
-    [persistData, performBackgroundSync]
+    [flushServerSave, performBackgroundSync, persistData, serverStatus.online]
   );
 
   const logActivity = useCallback(
@@ -485,9 +634,22 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         roleOverride: account.role,
       });
       setRoute(account.role === 'jemaat' ? 'beranda' : 'dashboard');
+      if (account.role !== 'jemaat') {
+        loginServerAdmin(account.username, trimmedPass).then(async (res) => {
+          if (res.ok) {
+            setIsServerAuthenticated(true);
+            setServerSaveError(null);
+            if (hasLocalUnsavedEditsRef.current) {
+              await flushServerSave(dataRef.current);
+            } else {
+              setServerSaveState('saved');
+            }
+          }
+        });
+      }
       return { ok: true, message: `Selamat datang, ${account.displayName}.` };
     },
-    [data.adminAccounts, logActivity, setRoute]
+    [data.adminAccounts, flushServerSave, logActivity, setRoute]
   );
 
   const loginDemo = useCallback(
@@ -522,6 +684,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       actorOverride: prevUser,
       roleOverride: prevRole || 'jemaat',
     });
+    clearServerBearerToken();
+    setIsServerAuthenticated(false);
     setCurrentUserRole(null);
     setCurrentUsername(null);
     sessionStorage.removeItem(AUTH_SESSION_KEY);
@@ -912,6 +1076,59 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [persistData]
   );
 
+  const claimCasaOsStorage = useCallback(async (passcode: string) => {
+    const res = await claimServerAdminPasscode(passcode);
+    if (res.ok) {
+      setIsServerAuthenticated(true);
+      const status = await fetchServerAuthStatus();
+      setServerStatus(status);
+      await flushServerSave(dataRef.current);
+      setWorkspaceNotice('Penyimpanan server CasaOS berhasil diaktivasi dan database disimpan.');
+    }
+    return res;
+  }, [flushServerSave]);
+
+  const unlockCasaOsStorage = useCallback(
+    async (password: string) => {
+      const res = await loginServerAdmin(currentUsername || 'superuser', password);
+      if (res.ok) {
+        setIsServerAuthenticated(true);
+        if (hasLocalUnsavedEditsRef.current) {
+          await flushServerSave(dataRef.current);
+        } else {
+          const portalRes = await fetchServerPortalData();
+          if (!portalRes.exists) {
+            await flushServerSave(dataRef.current);
+          } else {
+            setServerSaveState('saved');
+          }
+        }
+        setWorkspaceNotice('Sesi penyimpanan server CasaOS berhasil dibuka & data tersimpan.');
+      }
+      return res;
+    },
+    [currentUsername, flushServerSave]
+  );
+
+  const saveNowToCasaOs = useCallback(async () => {
+    setServerSaveState('saving');
+    const res = await saveServerPortalData(dataRef.current);
+    if (res.ok) {
+      hasLocalUnsavedEditsRef.current = false;
+      setServerSaveState('saved');
+      setServerSaveError(null);
+      setLastSavedAt(new Date().toISOString());
+      setWorkspaceNotice('Seluruh database portal berhasil disimpan ke penyimpanan server.');
+    } else {
+      if (!getServerBearerToken()) {
+        setIsServerAuthenticated(false);
+      }
+      setServerSaveState('error');
+      setServerSaveError(res.error || 'Gagal menyimpan data ke server.');
+    }
+    return res;
+  }, []);
+
   return (
     <PortalContext.Provider
       value={{
@@ -951,6 +1168,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushToMasterHymnSpreadsheet,
         applyCachedSheetsData,
         refreshLogoFromDrive,
+        serverStatus,
+        isServerAuthenticated,
+        serverSaveState,
+        serverSaveError,
+        lastSavedAt,
+        claimCasaOsStorage,
+        unlockCasaOsStorage,
+        saveNowToCasaOs,
+        refreshFromServer,
       }}
     >
       {children}

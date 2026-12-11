@@ -10,6 +10,8 @@ export type PageRoute =
   | 'alkitab'
   | 'layanan'
   | 'kotak-doa'
+  | 'perangkat-pelayan'
+  | 'galeri'
   | 'keuangan'
   | 'statistik'
   | 'profil'
@@ -222,7 +224,7 @@ export interface WorkspaceSyncConfig {
 
 export interface ServiceRequestLog {
   id: string;
-  type: 'Pokok Doa' | 'Lapor Sakit' | 'Baptis/Sidi/Nikah' | 'Kunjungan Pastoral' | 'Galeri Kegiatan' | 'Perangkat Pelayan';
+  type: 'Pokok Doa' | 'Lapor Sakit' | 'Baptis/Sidi/Nikah' | 'Kunjungan Pastoral';
   requesterName: string;
   phone: string;
   unit: string;

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BarChart3,
@@ -24,6 +25,7 @@ import {
   LogOut,
   MessageCircle,
   Music,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -37,6 +39,11 @@ import galleryIbadahImg from '../assets/images/gallery_ibadah_minggu_17946482698
 import { useBibleDatabase } from '../hooks/useBibleDatabase';
 import { usePrayerBox } from '../hooks/usePrayerBox';
 import { PRAYER_CATEGORIES, PRAYER_STATUSES } from '../services/prayerBoxService';
+import {
+  listServerUploads,
+  ServerUploadItem,
+  uploadFileToServer,
+} from '../services/localServerApi';
 import {
   ActivityLogCategory,
   FinanceEntry,
@@ -102,6 +109,13 @@ export const AdminDashboardPage: React.FC = () => {
     pullFromMasterHymnSpreadsheet,
     pushToMasterHymnSpreadsheet,
     refreshLogoFromDrive,
+    serverStatus,
+    isServerAuthenticated,
+    serverSaveState,
+    serverSaveError,
+    claimCasaOsStorage,
+    unlockCasaOsStorage,
+    saveNowToCasaOs,
   } = usePortal();
 
   const isSuperUser = currentUserRole === 'superuser';
@@ -156,6 +170,7 @@ export const AdminDashboardPage: React.FC = () => {
   });
 
   // Jadwal Form State
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
   const [schCat, setSchCat] = useState<ServiceSchedule['category']>('Ibadah Minggu');
   const [schTitle, setSchTitle] = useState('');
   const [schDate, setSchDate] = useState('Minggu, 22 November 2026');
@@ -183,6 +198,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [litScripture, setLitScripture] = useState(data.liturgy.scriptureReading);
   const [litPreacher, setLitPreacher] = useState(data.liturgy.preacher);
   const [litLiturgos, setLitLiturgos] = useState(data.liturgy.liturgos);
+  const [ministryTheme, setMinistryTheme] = useState(data.profile.ministryTheme);
   const [weeklyVerseRef, setWeeklyVerseRef] = useState(data.profile.weeklyVerse.ref);
   const [weeklyVerseText, setWeeklyVerseText] = useState(data.profile.weeklyVerse.text);
   const [litSteps, setLitSteps] = useState<LiturgyStep[]>(() =>
@@ -205,6 +221,12 @@ export const AdminDashboardPage: React.FC = () => {
   const [galCaption, setGalCaption] = useState('');
   const [galDate, setGalDate] = useState('November 2026');
   const [galImageUrl, setGalImageUrl] = useState<string>(galleryIbadahImg);
+  const [isUploadingGalAdmin, setIsUploadingGalAdmin] = useState(false);
+
+  // CasaOS Server Storage State
+  const [casaOsPasscodeInput, setCasaOsPasscodeInput] = useState('');
+  const [casaOsActionLoading, setCasaOsActionLoading] = useState(false);
+  const [casaOsUploads, setCasaOsUploads] = useState<ServerUploadItem[]>([]);
 
   // Keuangan Form State (Super User)
   const [finDate, setFinDate] = useState('2026-11-15');
@@ -244,6 +266,23 @@ export const AdminDashboardPage: React.FC = () => {
   useEffect(() => {
     setDbSheetIdInput(data.syncConfig.spreadsheetId || '');
   }, [data.syncConfig.spreadsheetId]);
+
+  useEffect(() => {
+    setLitTitle(data.liturgy.title);
+    setLitSundayName(data.liturgy.sundayName);
+    setLitTheme(data.liturgy.theme);
+    setLitDate(data.liturgy.date);
+    setLitScripture(data.liturgy.scriptureReading);
+    setLitPreacher(data.liturgy.preacher);
+    setLitLiturgos(data.liturgy.liturgos);
+    setLitSteps(data.liturgy.steps.slice().sort((a, b) => a.order - b.order));
+  }, [data.liturgy]);
+
+  useEffect(() => {
+    setMinistryTheme(data.profile.ministryTheme);
+    setWeeklyVerseRef(data.profile.weeklyVerse.ref);
+    setWeeklyVerseText(data.profile.weeklyVerse.text);
+  }, [data.profile.ministryTheme, data.profile.weeklyVerse]);
 
   const masterHymnsUrl =
     data.syncConfig.masterHymnsSheetUrl ||
@@ -300,7 +339,7 @@ export const AdminDashboardPage: React.FC = () => {
     { id: 'keuangan', label: 'Keuangan', icon: Wallet, superOnly: true },
     { id: 'statistik', label: 'Data & Statistik', icon: BarChart3, superOnly: true },
     { id: 'akun', label: 'Akun Admin', icon: KeyRound, superOnly: true },
-    { id: 'workspace', label: 'Drive & Sheets', icon: Cloud, superOnly: true },
+    { id: 'workspace', label: 'CasaOS & Cloud', icon: Cloud, superOnly: true },
     { id: 'log', label: 'Log Aktivitas', icon: History },
   ];
 
@@ -312,6 +351,42 @@ export const AdminDashboardPage: React.FC = () => {
   const handleAddSchedule = (e: React.FormEvent) => {
     e.preventDefault();
     if (!schTitle.trim() || !schLeader.trim()) return;
+    if (editingScheduleId) {
+      const updatedSch: ServiceSchedule = {
+        id: editingScheduleId,
+        category: schCat,
+        title: schTitle.trim(),
+        date: schDate.trim(),
+        time: schTime.trim(),
+        location: schLocation.trim(),
+        mapsQuery: schLocation.trim(),
+        leader: schLeader.trim(),
+        unsur: schCat === 'Unsur' ? schUnsur : undefined,
+        sektor: schCat === 'Sektor/Unit' ? schSektor : undefined,
+        unit: schCat === 'Sektor/Unit' ? schUnit : undefined,
+      };
+      updateData((prev) => ({
+        ...prev,
+        schedules: prev.schedules.map((s) =>
+          s.id === editingScheduleId ? { ...s, ...updatedSch } : s
+        ),
+      }));
+      logActivity({
+        category: 'Jadwal',
+        action: 'Edit Jadwal Ibadah',
+        detail: `${updatedSch.category}: ${updatedSch.title} (${updatedSch.date}, ${updatedSch.time})`,
+      });
+      setEditingScheduleId(null);
+      setSchTitle('');
+      setSchLeader('');
+      showToast(
+        serverStatus.online && !isServerAuthenticated
+          ? 'Jadwal diperbarui di browser ini. Aktifkan/buka kunci Sandi Server di atas agar tampil ke jemaat.'
+          : 'Jadwal ibadah berhasil diperbarui dan langsung tampil di Tampilan Jemaat.'
+      );
+      return;
+    }
+
     const newSch: ServiceSchedule = {
       id: `sch-${Date.now()}`,
       category: schCat,
@@ -333,7 +408,30 @@ export const AdminDashboardPage: React.FC = () => {
     });
     setSchTitle('');
     setSchLeader('');
-    showToast('Jadwal ibadah berhasil ditambahkan dan langsung tampil di halaman Jemaat.');
+    showToast(
+      serverStatus.online && !isServerAuthenticated
+        ? 'Jadwal ditambahkan di browser ini. Aktifkan/buka kunci Sandi Server di atas agar tampil ke jemaat.'
+        : 'Jadwal ibadah berhasil ditambahkan dan langsung tampil di halaman Jemaat.'
+    );
+  };
+
+  const handleStartEditSchedule = (sch: ServiceSchedule) => {
+    setEditingScheduleId(sch.id);
+    setSchCat(sch.category);
+    setSchTitle(sch.title);
+    setSchDate(sch.date);
+    setSchTime(sch.time);
+    setSchLocation(sch.location);
+    setSchLeader(sch.leader);
+    if (sch.unsur) setSchUnsur(sch.unsur);
+    if (sch.sektor) setSchSektor(sch.sektor);
+    if (sch.unit) setSchUnit(sch.unit);
+  };
+
+  const handleCancelEditSchedule = () => {
+    setEditingScheduleId(null);
+    setSchTitle('');
+    setSchLeader('');
   };
 
   const handleDeleteSchedule = (id: string) => {
@@ -342,6 +440,9 @@ export const AdminDashboardPage: React.FC = () => {
       ...prev,
       schedules: prev.schedules.filter((s) => s.id !== id),
     }));
+    if (editingScheduleId === id) {
+      handleCancelEditSchedule();
+    }
     logActivity({
       category: 'Jadwal',
       action: 'Hapus Jadwal Ibadah',
@@ -440,7 +541,9 @@ export const AdminDashboardPage: React.FC = () => {
       },
       profile: {
         ...prev.profile,
+        ministryTheme: ministryTheme.trim() || prev.profile.ministryTheme,
         weeklyVerse: {
+          ...prev.profile.weeklyVerse,
           ref: weeklyVerseRef.trim(),
           text: weeklyVerseText.trim(),
         },
@@ -451,7 +554,11 @@ export const AdminDashboardPage: React.FC = () => {
       action: 'Perbarui Tata Ibadah Minggu',
       detail: `${litSundayName.trim() || data.liturgy.sundayName} (${litDate.trim()}) · ${normalizedSteps.length} bagian liturgi`,
     });
-    showToast('Tata Ibadah Minggu, urutan liturgi & Ayat Minggu Ini diperbarui.');
+    showToast(
+      serverStatus.online && !isServerAuthenticated
+        ? 'Perubahan Tata Ibadah tersimpan di browser ini saja. Aktifkan/buka kunci Sandi Server di atas agar tampil di HP & perangkat jemaat lain.'
+        : 'Tata Ibadah Minggu, Tema & Ayat Minggu Ini berhasil disimpan dan tampil di Tampilan Jemaat.'
+    );
   };
 
   const handleUpdateStep = (stepId: string, patch: Partial<LiturgyStep>) => {
@@ -952,6 +1059,26 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {serverStatus.online && (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold ${
+                serverSaveState === 'error'
+                  ? 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300'
+                  : isServerAuthenticated
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+              }`}
+            >
+              {serverSaveState === 'saving'
+                ? 'Menyimpan ke Server...'
+                : serverSaveState === 'error'
+                ? 'Gagal Simpan ke Server'
+                : isServerAuthenticated
+                ? 'Auto-Save Server Aktif'
+                : 'Simpan Lokal Saja (Server Terkunci)'}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={() => setRoute('beranda')}
@@ -971,6 +1098,84 @@ export const AdminDashboardPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Inline Server Storage Activation / Unlock Banner (visible to all Admins when server is locked) */}
+      {serverStatus.online && !isServerAuthenticated && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800/60 dark:bg-amber-950/30 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            <div className="text-xs text-amber-950 dark:text-amber-200 space-y-1">
+              <p className="font-bold">
+                {!serverStatus.ready
+                  ? 'Penyimpanan Server Belum Diaktivasi — Perubahan belum tersimpan ke server/STB!'
+                  : 'Sesi Penyimpanan Server Terkunci — Masukkan Sandi Server agar perubahan tampil di perangkat jemaat!'}
+              </p>
+              <p className="opacity-90">
+                {!serverStatus.ready
+                  ? isSuperUser
+                    ? 'Buat Sandi Server (min. 6 karakter) di bawah untuk mengaktifkan penyimpanan server dan langsung mengirim semua perubahan Anda ke database portal.'
+                    : 'Super Admin perlu membuat Sandi Server terlebih dahulu di Dashboard untuk mengaktifkan penyimpanan permanen ke server.'
+                  : 'Masukkan Sandi Server (ADMIN_PASSCODE) di bawah lalu klik Buka Kunci & Simpan agar perubahan Tata Ibadah, Jadwal, dan Warta langsung tersimpan ke server.'}
+              </p>
+            </div>
+          </div>
+
+          {(serverStatus.ready || isSuperUser) && (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="password"
+                value={casaOsPasscodeInput}
+                onChange={(e) => setCasaOsPasscodeInput(e.target.value)}
+                placeholder={
+                  !serverStatus.ready
+                    ? 'Buat Sandi Server baru (min. 6 karakter)...'
+                    : 'Masukkan Sandi Server...'
+                }
+                className="flex-1 rounded-xl border border-amber-200 bg-white px-3 py-2 text-sm text-stone-900 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100"
+              />
+              <button
+                type="button"
+                disabled={casaOsActionLoading || casaOsPasscodeInput.trim().length < 4}
+                onClick={async () => {
+                  setCasaOsActionLoading(true);
+                  const res = !serverStatus.ready
+                    ? await claimCasaOsStorage(casaOsPasscodeInput.trim())
+                    : await unlockCasaOsStorage(casaOsPasscodeInput.trim());
+                  setCasaOsActionLoading(false);
+                  if (res.ok) {
+                    setCasaOsPasscodeInput('');
+                    showToast('Penyimpanan server aktif & semua perubahan Anda berhasil disimpan ke server.');
+                  } else {
+                    showToast(res.error || 'Sandi server tidak sesuai.');
+                  }
+                }}
+                className="min-h-[40px] rounded-xl bg-[#7F1D1D] px-4 py-2 text-xs font-bold text-white hover:bg-[#68151B] disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                {!serverStatus.ready
+                  ? 'Aktifkan & Simpan ke Server'
+                  : 'Buka Kunci & Simpan ke Server'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Server Save Error Banner */}
+      {serverSaveState === 'error' && serverSaveError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-900 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+            <span>Gagal menyimpan ke server: {serverSaveError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void saveNowToCasaOs()}
+            className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 cursor-pointer"
+          >
+            Coba Simpan Lagi
+          </button>
+        </div>
+      )}
 
       {/* Feedback & Sync Banner */}
       {(feedback || workspaceNotice) && (
@@ -1164,9 +1369,20 @@ export const AdminDashboardPage: React.FC = () => {
                 onSubmit={handleAddSchedule}
                 className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900"
               >
-                <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
-                  Tambah Jadwal Ibadah Baru
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                    {editingScheduleId ? 'Edit Jadwal Ibadah' : 'Tambah Jadwal Ibadah Baru'}
+                  </h2>
+                  {editingScheduleId && (
+                    <button
+                      type="button"
+                      onClick={handleCancelEditSchedule}
+                      className="rounded-lg border border-stone-300 px-3 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300 cursor-pointer"
+                    >
+                      Batal Edit
+                    </button>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <select
@@ -1271,7 +1487,7 @@ export const AdminDashboardPage: React.FC = () => {
                     className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#7F1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#68151B] cursor-pointer"
                   >
                     <Plus className="h-4 w-4" />
-                    <span>Tambah Jadwal</span>
+                    <span>{editingScheduleId ? 'Simpan Jadwal' : 'Tambah Jadwal'}</span>
                   </button>
                 </div>
               </form>
@@ -1290,14 +1506,24 @@ export const AdminDashboardPage: React.FC = () => {
                         {sch.date} · {sch.time} · {sch.leader}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSchedule(sch.id)}
-                      className="rounded-lg p-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                      title="Hapus Jadwal"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditSchedule(sch)}
+                        className="rounded-lg p-2 text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800 cursor-pointer"
+                        title="Edit Jadwal"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSchedule(sch.id)}
+                        className="rounded-lg p-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        title="Hapus Jadwal"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1418,16 +1644,29 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                    Tema Ibadah Minggu
-                  </label>
-                  <input
-                    type="text"
-                    value={litTheme}
-                    onChange={(e) => setLitTheme(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
-                  />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Tema Ibadah Minggu
+                    </label>
+                    <input
+                      type="text"
+                      value={litTheme}
+                      onChange={(e) => setLitTheme(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Tema Pelayanan Utama (Banner Beranda)
+                    </label>
+                    <input
+                      type="text"
+                      value={ministryTheme}
+                      onChange={(e) => setMinistryTheme(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
+                    />
+                  </div>
                 </div>
 
                 <div className="border-t border-stone-100 pt-4 dark:border-stone-800">
@@ -2339,13 +2578,41 @@ export const AdminDashboardPage: React.FC = () => {
                     className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
                   />
                 </div>
-                <input
-                  type="text"
-                  value={galImageUrl}
-                  onChange={(e) => setGalImageUrl(e.target.value)}
-                  placeholder="URL Gambar"
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
-                />
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    type="text"
+                    value={galImageUrl}
+                    onChange={(e) => setGalImageUrl(e.target.value)}
+                    placeholder="URL Gambar atau /uploads/..."
+                    className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
+                  />
+                  <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#7F1D1D]/40 bg-[#7F1D1D]/5 px-3.5 py-2 text-xs font-semibold text-[#7F1D1D] hover:bg-[#7F1D1D]/10 dark:border-amber-400/40 dark:bg-amber-400/10 dark:text-amber-300">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{isUploadingGalAdmin ? 'Mengunggah...' : 'Unggah ke CasaOS'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      disabled={isUploadingGalAdmin}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setIsUploadingGalAdmin(true);
+                        const res = await uploadFileToServer(file);
+                        setIsUploadingGalAdmin(false);
+                        if (res.ok && res.url) {
+                          setGalImageUrl(res.url);
+                          showToast(`Foto berhasil disimpan ke CasaOS (${res.fileName}).`);
+                        } else {
+                          showToast(
+                            res.error || 'Buka kunci sesi penyimpanan CasaOS terlebih dahulu di tab CasaOS & Cloud.'
+                          );
+                        }
+                        e.target.value = '';
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
                 <input
                   type="text"
                   value={galCaption}
@@ -2673,9 +2940,142 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 8: GOOGLE DRIVE & SHEETS AUTO-SYNC (SUPER USER ONLY) */}
+          {/* TAB 8: PENYIMPANAN CASAOS & GOOGLE DRIVE/SHEETS AUTO-SYNC (SUPER USER ONLY) */}
           {activeTab === 'workspace' && isSuperUser && (
             <div className="space-y-6">
+              {/* Penyimpanan Server Lokal CasaOS / STB */}
+              <div className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-base font-bold text-stone-900 dark:text-stone-100">
+                      <Database className="h-5 w-5 text-[#7F1D1D] dark:text-amber-400" />
+                      <span>Penyimpanan Server Lokal CasaOS / STB</span>
+                    </h2>
+                    <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                      Menyimpan seluruh database JSON (`portal-data.json`) dan berkas foto unggahan langsung ke disk STB CasaOS (`/DATA/AppData/gpi-getsemani/data`).
+                    </p>
+                  </div>
+
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                      isServerAuthenticated
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : serverStatus.online
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                        : 'bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300'
+                    }`}
+                  >
+                    {isServerAuthenticated
+                      ? 'Terhubung & Terbuka (Auto-Save Aktif)'
+                      : serverStatus.online
+                      ? serverStatus.ready
+                        ? 'Server Siap · Perlu Buka Kunci Sesi'
+                        : 'Perlu Aktivasi Sandi Server Pertama'
+                      : 'Mode Browser Lokal'}
+                  </span>
+                </div>
+
+                {serverStatus.online && !isServerAuthenticated && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 dark:border-amber-900/50 dark:bg-amber-950/20 space-y-3">
+                    <p className="text-xs font-semibold text-amber-950 dark:text-amber-200">
+                      {!serverStatus.ready
+                        ? 'Aktivasi Pertama: Buat Sandi Server Penyimpanan CasaOS (min. 6 karakter) agar seluruh perubahan & foto dapat disimpan permanen ke disk STB.'
+                        : 'Masukkan Sandi Server CasaOS (ADMIN_PASSCODE) untuk mengaktifkan penyimpanan langsung ke disk STB.'}
+                    </p>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="password"
+                        value={casaOsPasscodeInput}
+                        onChange={(e) => setCasaOsPasscodeInput(e.target.value)}
+                        placeholder={
+                          !serverStatus.ready
+                            ? 'Buat sandi server baru (min. 6 karakter)...'
+                            : 'Masukkan sandi server CasaOS...'
+                        }
+                        className="flex-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
+                      />
+                      <button
+                        type="button"
+                        disabled={casaOsActionLoading || casaOsPasscodeInput.trim().length < 4}
+                        onClick={async () => {
+                          setCasaOsActionLoading(true);
+                          const res = !serverStatus.ready
+                            ? await claimCasaOsStorage(casaOsPasscodeInput.trim())
+                            : await unlockCasaOsStorage(casaOsPasscodeInput.trim());
+                          setCasaOsActionLoading(false);
+                          if (res.ok) {
+                            setCasaOsPasscodeInput('');
+                            showToast('Penyimpanan server CasaOS aktif.');
+                            const list = await listServerUploads();
+                            setCasaOsUploads(list);
+                          } else {
+                            showToast(res.error || 'Gagal mengautentikasi penyimpanan CasaOS.');
+                          }
+                        }}
+                        className="min-h-[40px] rounded-xl bg-[#7F1D1D] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        {!serverStatus.ready ? 'Aktivasi Penyimpanan CasaOS' : 'Buka Kunci Penyimpanan'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {isServerAuthenticated && (
+                  <div className="space-y-3 border-t border-stone-100 pt-3 dark:border-stone-800">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={casaOsActionLoading}
+                        onClick={async () => {
+                          setCasaOsActionLoading(true);
+                          const res = await saveNowToCasaOs();
+                          const list = await listServerUploads();
+                          setCasaOsUploads(list);
+                          setCasaOsActionLoading(false);
+                          showToast(
+                            res.ok
+                              ? 'Seluruh data portal tersimpan ke CasaOS.'
+                              : res.error || 'Gagal menyimpan ke CasaOS.'
+                          );
+                        }}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Simpan Database ke Disk CasaOS</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const list = await listServerUploads();
+                          setCasaOsUploads(list);
+                          showToast(`Ditemukan ${list.length} berkas unggahan di folder CasaOS.`);
+                        }}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-200 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Cek Daftar Berkas CasaOS ({casaOsUploads.length})</span>
+                      </button>
+                    </div>
+
+                    {casaOsUploads.length > 0 && (
+                      <div className="rounded-xl bg-stone-50 p-3 text-xs dark:bg-stone-800/60 space-y-1.5">
+                        <p className="font-semibold text-stone-700 dark:text-stone-300">
+                          Berkas Media Tersimpan di CasaOS (`/DATA/AppData/gpi-getsemani/data/uploads`):
+                        </p>
+                        <ul className="max-h-36 overflow-y-auto space-y-1 text-stone-600 dark:text-stone-400">
+                          {casaOsUploads.map((f) => (
+                            <li key={f.fileName} className="flex items-center justify-between gap-2">
+                              <span className="truncate font-mono">{f.url}</span>
+                              <span>{Math.max(1, Math.round(f.size / 1024))} KB</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
