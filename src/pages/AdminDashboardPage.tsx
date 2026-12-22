@@ -1045,6 +1045,212 @@ export const AdminDashboardPage: React.FC = () => {
     });
   };
 
+  const exportToCsvFile = (filename: string, headers: string[], rows: string[][]) => {
+    const csvContent = [headers, ...rows]
+      .map((r) => r.map((c) => `"${String(c || '').replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleExportWartaCsv = () => {
+    const headers = ['ID', 'Edisi', 'Judul', 'Tanggal', 'Ringkasan', 'Pengumuman (Poin dipisah |)'];
+    const rows = data.warta.map((w) => [
+      w.id,
+      w.edition,
+      w.title,
+      w.date,
+      w.summary,
+      w.announcements.join(' | '),
+    ]);
+    exportToCsvFile('gpi_getsemani_warta.csv', headers, rows);
+    showToast('File CSV Warta berhasil diunduh untuk Google Sheets / Excel.');
+  };
+
+  const handleImportWartaCsv = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || '');
+        const lines = text.split(/\r\n|\n/).filter((l) => l.trim() !== '');
+        if (lines.length < 2) {
+          showToast('File CSV kosong atau tidak valid.');
+          return;
+        }
+        const parsedItems: WartaItem[] = [];
+        for (let i = 1; i < lines.length; i++) {
+          const cols: string[] = [];
+          let inQuotes = false;
+          let current = '';
+          const line = lines[i];
+          for (let j = 0; j < line.length; j++) {
+            const char = line[j];
+            if (char === '"') {
+              if (inQuotes && line[j + 1] === '"') {
+                current += '"';
+                j++;
+              } else {
+                inQuotes = !inQuotes;
+              }
+            } else if (char === ',' && !inQuotes) {
+              cols.push(current.trim());
+              current = '';
+            } else {
+              current += char;
+            }
+          }
+          cols.push(current.trim());
+          if (cols.length >= 3) {
+            const id = cols[0] || `warta-${Date.now()}-${i}`;
+            const edition = cols[1] || 'Edisi Terbaru';
+            const title = cols[2] || 'Warta Jemaat';
+            const date = cols[3] || 'Minggu Ini';
+            const summary = cols[4] || '';
+            const annRaw = cols[5] || '';
+            const announcements = annRaw ? annRaw.split('|').map((s) => s.trim()).filter(Boolean) : ['Ibadah berjalan lancar.'];
+            parsedItems.push({
+              id,
+              edition,
+              title,
+              date,
+              summary,
+              announcements,
+              birthdays: [],
+              pastoralNews: [],
+              allowPdfDownload: true,
+              pdfUrl: '',
+            });
+          }
+        }
+        if (parsedItems.length > 0) {
+          updateData((prev) => ({
+            ...prev,
+            warta: parsedItems,
+          }));
+          logActivity({
+            category: 'Warta',
+            action: 'Import Warta dari Spreadsheet CSV',
+            detail: `${parsedItems.length} warta diimpor dari file "${file.name}".`,
+          });
+          showToast(`${parsedItems.length} warta berhasil diimpor dari Spreadsheet CSV.`);
+        } else {
+          showToast('Gagal memparsing baris CSV.');
+        }
+      } catch {
+        showToast('Gagal membaca file CSV.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleExportJadwalCsv = () => {
+    const headers = ['ID', 'Kategori', 'Sektor / Unsur', 'Unit', 'Judul Ibadah', 'Tanggal', 'Waktu', 'Lokasi', 'Pelayan'];
+    const rows = data.schedules.map((s) => [
+      s.id,
+      s.category,
+      s.sektor || s.unsur || '-',
+      s.unit || '-',
+      s.title,
+      s.date,
+      s.time,
+      s.location,
+      s.leader,
+    ]);
+    exportToCsvFile('gpi_getsemani_jadwal.csv', headers, rows);
+    showToast('File CSV Jadwal Ibadah berhasil diunduh untuk Google Sheets / Excel.');
+  };
+
+  const handleImportJadwalCsv = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || '');
+        const lines = text.split(/\r\n|\n/).filter((l) => l.trim() !== '');
+        if (lines.length < 2) {
+          showToast('File CSV kosong atau tidak valid.');
+          return;
+        }
+        const parsedSch: ServiceSchedule[] = [];
+        for (let i = 1; i < lines.length; i++) {
+          const cols: string[] = [];
+          let inQuotes = false;
+          let current = '';
+          const line = lines[i];
+          for (let j = 0; j < line.length; j++) {
+            const char = line[j];
+            if (char === '"') {
+              if (inQuotes && line[j + 1] === '"') {
+                current += '"';
+                j++;
+              } else {
+                inQuotes = !inQuotes;
+              }
+            } else if (char === ',' && !inQuotes) {
+              cols.push(current.trim());
+              current = '';
+            } else {
+              current += char;
+            }
+          }
+          cols.push(current.trim());
+          if (cols.length >= 5) {
+            const id = cols[0] || `sch-${Date.now()}-${i}`;
+            const category = (cols[1] as ServiceSchedule['category']) || 'Ibadah Minggu';
+            const sektorUnsur = cols[2] || '';
+            const unit = cols[3] || 'Unit Rehoboth';
+            const title = cols[4] || 'Ibadah';
+            const date = cols[5] || 'Minggu';
+            const time = cols[6] || '09.00 WIT';
+            const location = cols[7] || 'Gedung Gereja Getsemani';
+            const leader = cols[8] || 'Majelis Jemaat';
+            parsedSch.push({
+              id,
+              category,
+              title,
+              date,
+              time,
+              location,
+              mapsQuery: location,
+              leader,
+              sektor: category === 'Sektor/Unit' ? (sektorUnsur as SektorName) : undefined,
+              unsur: category === 'Unsur' ? (sektorUnsur as UnsurName) : undefined,
+              unit: unit as UnitName,
+            });
+          }
+        }
+        if (parsedSch.length > 0) {
+          updateData((prev) => ({
+            ...prev,
+            schedules: parsedSch,
+          }));
+          logActivity({
+            category: 'Jadwal',
+            action: 'Import Jadwal dari Spreadsheet CSV',
+            detail: `${parsedSch.length} jadwal diimpor dari file "${file.name}".`,
+          });
+          showToast(`${parsedSch.length} jadwal ibadah berhasil diimpor dari Spreadsheet CSV.`);
+        } else {
+          showToast('Gagal memparsing baris jadwal CSV.');
+        }
+      } catch {
+        showToast('Gagal membaca file CSV.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Dashboard Bar */}
@@ -1238,6 +1444,41 @@ export const AdminDashboardPage: React.FC = () => {
           {/* TAB 1: WARTA JEMAAT */}
           {activeTab === 'warta' && (
             <div className="space-y-6">
+              {/* Spreadsheet Google Sheets Sync & Export/Import Card for Warta */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-900/40 dark:bg-amber-950/20">
+                <div className="flex items-center gap-2.5">
+                  <FileSpreadsheet className="h-5 w-5 text-amber-700 dark:text-amber-400 shrink-0" />
+                  <div>
+                    <h3 className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                      Sinkronisasi Google Sheets & Spreadsheet Warta
+                    </h3>
+                    <p className="text-[11px] text-amber-900/80 dark:text-amber-300/80">
+                      Export warta ke file CSV / Excel atau import dari Google Sheets untuk update cepat.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportWartaCsv}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer shadow-xs"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                  <label className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-200 cursor-pointer shadow-xs">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Import CSV</span>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={handleImportWartaCsv}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
               <form
                 onSubmit={handleAddWarta}
                 className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900"
@@ -1365,6 +1606,41 @@ export const AdminDashboardPage: React.FC = () => {
           {/* TAB 2: JADWAL IBADAH */}
           {activeTab === 'jadwal' && (
             <div className="space-y-6">
+              {/* Spreadsheet Google Sheets Sync & Export/Import Card for Jadwal */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-4 dark:border-sky-900/40 dark:bg-sky-950/20">
+                <div className="flex items-center gap-2.5">
+                  <FileSpreadsheet className="h-5 w-5 text-sky-700 dark:text-sky-400 shrink-0" />
+                  <div>
+                    <h3 className="text-xs font-bold text-sky-950 dark:text-sky-200">
+                      Sinkronisasi Google Sheets & Spreadsheet Jadwal
+                    </h3>
+                    <p className="text-[11px] text-sky-900/80 dark:text-sky-300/80">
+                      Export jadwal ibadah ke CSV / Excel atau import dari spreadsheet.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportJadwalCsv}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer shadow-xs"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                  <label className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3.5 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 dark:border-sky-700 dark:bg-sky-900/40 dark:text-sky-200 cursor-pointer shadow-xs">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Import CSV</span>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={handleImportJadwalCsv}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
               <form
                 onSubmit={handleAddSchedule}
                 className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900"

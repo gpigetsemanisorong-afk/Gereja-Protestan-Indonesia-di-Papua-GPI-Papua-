@@ -1,15 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   BarChart3,
   BookText,
   CalendarDays,
   Camera,
   Church,
+  Download,
   FileText,
   HeartHandshake,
   Info,
   Layers,
   Share2,
+  Smartphone,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -104,6 +106,43 @@ export const BerandaPage: React.FC = () => {
   const [heroImgError, setHeroImgError] = useState(false);
   const [sharePayload, setSharePayload] = useState<SharePayload | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    window.addEventListener('appinstalled', () => {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
+    });
+    if (window.matchMedia('(display-mode: standalone)').matches) {
+      setIsInstalled(true);
+    }
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handler);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setDeferredPrompt(null);
+      }
+    } else {
+      setShareNotice(
+        isInstalled
+          ? 'Aplikasi sudah terpasang di perangkat Anda.'
+          : 'Cara pasang: Ketuk menu (⋮) di browser Chrome, lalu pilih "Tambahkan ke Layar Utama" atau "Instal Aplikasi".'
+      );
+      window.setTimeout(() => setShareNotice(null), 6000);
+    }
+  };
 
   const handleQuickShare = async (payload: SharePayload, successLabel: string) => {
     const res = await triggerWebShare(payload);
@@ -245,6 +284,15 @@ export const BerandaPage: React.FC = () => {
                 >
                   <Share2 className="h-4 w-4" />
                   <span>Bagikan Ayat Minggu Ini</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleInstallClick}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white/20 px-5 py-2.5 text-xs font-bold text-white transition-all hover:bg-white/30 active:scale-[0.98] sm:text-sm cursor-pointer border border-white/30 backdrop-blur-xs"
+                >
+                  <Smartphone className="h-4 w-4 text-amber-300" />
+                  <span>{isInstalled ? 'Aplikasi Terpasang' : 'Install ke HP Android'}</span>
                 </button>
               </div>
             </div>
