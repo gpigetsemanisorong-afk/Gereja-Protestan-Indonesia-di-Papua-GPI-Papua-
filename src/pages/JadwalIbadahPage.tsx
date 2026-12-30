@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, Clock, ExternalLink, MapPin, User } from 'lucide-react';
+import { CalendarDays, Clock, ExternalLink, List, MapPin, User } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { KalenderKegiatanWidget } from '../components/KalenderKegiatanWidget';
 import { SektorName, UnitName, UnsurName } from '../types/church';
+
+type JadwalViewTab = 'daftar' | 'kalender';
 
 type CategoryFilter = 'Semua' | 'Ibadah Minggu' | 'Unsur' | 'Sektor/Unit';
 
@@ -14,10 +17,26 @@ const SEKTOR_UNITS: Record<SektorName, UnitName[]> = {
 
 export const JadwalIbadahPage: React.FC = () => {
   const { data } = usePortal();
+  const [activeTab, setActiveTab] = useState<JadwalViewTab>('daftar');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('Semua');
   const [unsurFilter, setUnsurFilter] = useState<'Semua' | UnsurName>('Semua');
   const [sektorFilter, setSektorFilter] = useState<'Semua' | SektorName>('Semua');
   const [unitFilter, setUnitFilter] = useState<'Semua' | UnitName>('Semua');
+
+  const calendarSchedules = useMemo(() => {
+    const pastoralAsSchedules = (data.pastoralVisitations || []).map((v) => ({
+      id: `vis-${v.id}`,
+      category: 'Sektor/Unit' as const,
+      title: `Kunjungan Pastoral: ${v.familyName}`,
+      date: v.scheduledDate,
+      time: v.time,
+      location: v.address,
+      mapsQuery: v.address,
+      leader: v.assignedMajelis,
+      notes: `Status: ${v.status} | Kebutuhan: ${v.prayerNeed}`,
+    }));
+    return [...data.schedules, ...pastoralAsSchedules];
+  }, [data.schedules, data.pastoralVisitations]);
 
   const filtered = useMemo(() => {
     return data.schedules.filter((s) => {
@@ -49,7 +68,40 @@ export const JadwalIbadahPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Split-screen on desktop */}
+      {/* Tab Switcher: Daftar Jadwal vs Kalender Kegiatan */}
+      <div className="inline-flex rounded-2xl bg-white p-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-[#161A22]">
+        <button
+          type="button"
+          onClick={() => setActiveTab('daftar')}
+          className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer sm:text-sm ${
+            activeTab === 'daftar'
+              ? 'bg-[#7F1D1D] text-white dark:bg-amber-400 dark:text-stone-950'
+              : 'text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'
+          }`}
+        >
+          <List className="h-4 w-4" />
+          <span>Daftar Jadwal</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('kalender')}
+          className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer sm:text-sm ${
+            activeTab === 'kalender'
+              ? 'bg-[#7F1D1D] text-white dark:bg-amber-400 dark:text-stone-950'
+              : 'text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'
+          }`}
+        >
+          <CalendarDays className="h-4 w-4" />
+          <span>Kalender Kegiatan</span>
+        </button>
+      </div>
+
+      {activeTab === 'kalender' ? (
+        <div className="max-w-2xl">
+          <KalenderKegiatanWidget schedules={calendarSchedules} />
+        </div>
+      ) : (
+      /* Split-screen on desktop */
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_1fr] lg:items-start">
         {/* Left Filter Panel */}
         <aside className="space-y-5 rounded-[24px] bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-[#161A22] lg:sticky lg:top-20">
@@ -252,6 +304,7 @@ export const JadwalIbadahPage: React.FC = () => {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };

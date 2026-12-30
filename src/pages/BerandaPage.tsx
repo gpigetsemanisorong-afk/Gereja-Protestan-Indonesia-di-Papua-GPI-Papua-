@@ -19,7 +19,6 @@ import {
 import { usePortal } from '../context/PortalContext';
 import { PageRoute } from '../types/church';
 import { ShareSheetModal } from '../components/ShareSheetModal';
-import { KalenderKegiatanWidget } from '../components/KalenderKegiatanWidget';
 import heroSanctuaryImg from '../assets/images/hero_getsemani_sanctuary_1794648269013.jpg';
 import {
   buildBibleVerseSharePayload,
@@ -161,21 +160,6 @@ export const BerandaPage: React.FC = () => {
     }
   };
 
-  const calendarSchedules = React.useMemo(() => {
-    const pastoralAsSchedules = (data.pastoralVisitations || []).map((v) => ({
-      id: `vis-${v.id}`,
-      category: 'Sektor/Unit' as const,
-      title: `Kunjungan Pastoral: ${v.familyName}`,
-      date: v.scheduledDate,
-      time: v.time,
-      location: v.address,
-      mapsQuery: v.address,
-      leader: v.assignedMajelis,
-      notes: `Status: ${v.status} | Kebutuhan: ${v.prayerNeed}`,
-    }));
-    return [...data.schedules, ...pastoralAsSchedules];
-  }, [data.schedules, data.pastoralVisitations]);
-
   return (
     <div className="space-y-6 md:space-y-7">
       {shareNotice && (
@@ -184,10 +168,7 @@ export const BerandaPage: React.FC = () => {
         </div>
       )}
 
-      {/* Desktop 2-column layout (Left: Hero & 9 Fitur / Right: Kalender Kegiatan) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.45fr_1fr] lg:items-start lg:gap-7">
-        {/* LEFT COLUMN */}
-        <div className="space-y-6">
+      <div className="space-y-6">
           {/* Featured Sanctuary Card (Android Material You Banner) */}
           <section className="relative overflow-hidden rounded-[28px] bg-[#5C1215] text-white shadow-sm">
             {!heroImgError ? (
@@ -322,7 +303,7 @@ export const BerandaPage: React.FC = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-x-2 gap-y-4 sm:gap-x-4">
+            <div className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-4 sm:gap-x-4 lg:grid-cols-6">
               {MENU_ITEMS.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -345,12 +326,6 @@ export const BerandaPage: React.FC = () => {
               })}
             </div>
           </section>
-        </div>
-
-        {/* RIGHT COLUMN */}
-        <aside>
-          <KalenderKegiatanWidget schedules={calendarSchedules} />
-        </aside>
       </div>
 
       <ShareSheetModal

@@ -22,6 +22,7 @@ import {
   Image as ImageIcon,
   KeyRound,
   Layers,
+  Loader2,
   Lock,
   LogOut,
   MessageCircle,
@@ -48,6 +49,12 @@ import {
 } from '../services/localServerApi';
 import { KhotbahAdminTab } from '../components/admin/KhotbahAdminTab';
 import { GaleriAdminTab } from '../components/admin/GaleriAdminTab';
+import { DocumentImportModal, ImportSaveMode } from '../components/admin/DocumentImportModal';
+import {
+  extractDocumentContent,
+  parseDocumentForSchedules,
+  parseDocumentForWarta,
+} from '../utils/documentImport';
 import { sortUnsurModels } from '../data/unsurLiturgiesData';
 import {
   ActivityLogCategory,
@@ -206,6 +213,24 @@ export const AdminDashboardPage: React.FC = () => {
   const [wartaAnnouncementsText, setWartaAnnouncementsText] = useState('');
   const [wartaAllowPdf, setWartaAllowPdf] = useState(true);
   const [wartaPdfUrl, setWartaPdfUrl] = useState('');
+
+  // Word / PDF Document Import State
+  const [isParsingDoc, setIsParsingDoc] = useState<'warta' | 'jadwal' | null>(null);
+  const [docImportError, setDocImportError] = useState<{ target: 'warta' | 'jadwal'; message: string } | null>(null);
+  const [wartaImportPreview, setWartaImportPreview] = useState<{
+    open: boolean;
+    fileName: string;
+    fileType: 'docx' | 'pdf';
+    rawText: string;
+    item: WartaItem | null;
+  }>({ open: false, fileName: '', fileType: 'docx', rawText: '', item: null });
+  const [jadwalImportPreview, setJadwalImportPreview] = useState<{
+    open: boolean;
+    fileName: string;
+    fileType: 'docx' | 'pdf';
+    rawText: string;
+    items: ServiceSchedule[];
+  }>({ open: false, fileName: '', fileType: 'docx', rawText: '', items: [] });
 
   // Liturgi Form State
   const [litTitle, setLitTitle] = useState(data.liturgy.title);
@@ -1338,6 +1363,100 @@ export const AdminDashboardPage: React.FC = () => {
     e.target.value = '';
   };
 
+  const handleImportWartaDocument = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDocImportError(null);
+    setIsParsingDoc('warta');
+    try {
+      const extracted = await extractDocumentContent(file);
+      const parsed = parseDocumentForWarta(extracted);
+      setWartaImportPreview({
+        open: true,
+        fileName: extracted.fileName,
+        fileType: extracted.fileType,
+        rawText: extracted.text,
+        item: parsed,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Gagal membaca dokumen Word/PDF.';
+      setDocImportError({ target: 'warta', message });
+      showToast(message);
+    } finally {
+      setIsParsingDoc(null);
+    }
+  };
+
+  const handleConfirmWartaImport = (item: WartaItem, saveMode: ImportSaveMode) => {
+    updateData((prev) => ({
+      ...prev,
+      warta: saveMode === 'replace' ? [item] : [item, ...prev.warta],
+    }));
+    logActivity({
+      category: 'Warta',
+      action:
+        saveMode === 'replace'
+          ? 'Import Warta Word/PDF (Ganti Semua)'
+          : 'Import Warta Word/PDF (Tambah Baru)',
+      detail: `Warta "${item.title}" diimpor dari file "${wartaImportPreview.fileName}".`,
+    });
+    setWartaImportPreview((prev) => ({ ...prev, open: false, item: null }));
+    showToast(
+      saveMode === 'replace'
+        ? `Warta "${item.title}" berhasil disimpan dan menggantikan daftar sebelumnya.`
+        : `Warta "${item.title}" berhasil ditambahkan dari dokumen.`
+    );
+  };
+
+  const handleImportJadwalDocument = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDocImportError(null);
+    setIsParsingDoc('jadwal');
+    try {
+      const extracted = await extractDocumentContent(file);
+      const parsed = parseDocumentForSchedules(extracted);
+      setJadwalImportPreview({
+        open: true,
+        fileName: extracted.fileName,
+        fileType: extracted.fileType,
+        rawText: extracted.text,
+        items: parsed,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Gagal membaca dokumen Word/PDF.';
+      setDocImportError({ target: 'jadwal', message });
+      showToast(message);
+    } finally {
+      setIsParsingDoc(null);
+    }
+  };
+
+  const handleConfirmJadwalImport = (items: ServiceSchedule[], saveMode: ImportSaveMode) => {
+    updateData((prev) => ({
+      ...prev,
+      schedules: saveMode === 'replace' ? items : [...prev.schedules, ...items],
+    }));
+    logActivity({
+      category: 'Jadwal',
+      action:
+        saveMode === 'replace'
+          ? 'Import Jadwal Word/PDF (Ganti Semua)'
+          : 'Import Jadwal Word/PDF (Tambahkan)',
+      detail: `${items.length} jadwal diimpor dari file "${jadwalImportPreview.fileName}".`,
+    });
+    setJadwalImportPreview((prev) => ({ ...prev, open: false, items: [] }));
+    showToast(
+      saveMode === 'replace'
+        ? `${items.length} jadwal ibadah berhasil menggantikan daftar sebelumnya.`
+        : `${items.length} jadwal ibadah berhasil ditambahkan dari dokumen.`
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Dashboard Bar */}
@@ -1531,39 +1650,65 @@ export const AdminDashboardPage: React.FC = () => {
           {/* TAB 1: WARTA JEMAAT */}
           {activeTab === 'warta' && (
             <div className="space-y-6">
-              {/* Spreadsheet Google Sheets Sync & Export/Import Card for Warta */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-900/40 dark:bg-amber-950/20">
-                <div className="flex items-center gap-2.5">
-                  <FileSpreadsheet className="h-5 w-5 text-amber-700 dark:text-amber-400 shrink-0" />
-                  <div>
-                    <h3 className="text-xs font-bold text-amber-950 dark:text-amber-200">
-                      Sinkronisasi Google Sheets & Spreadsheet Warta
-                    </h3>
-                    <p className="text-[11px] text-amber-900/80 dark:text-amber-300/80">
-                      Export warta ke file CSV / Excel atau import dari Google Sheets untuk update cepat.
-                    </p>
+              {/* Spreadsheet & Word/PDF Import Card for Warta */}
+              <div className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-900/40 dark:bg-amber-950/20">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <FileSpreadsheet className="h-5 w-5 text-amber-700 dark:text-amber-400 shrink-0" />
+                    <div>
+                      <h3 className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                        Import Dokumen Warta (Word / PDF / CSV)
+                      </h3>
+                      <p className="text-[11px] text-amber-900/80 dark:text-amber-300/80">
+                        Unggah file <strong>.docx</strong> atau <strong>.pdf</strong> untuk dibaca otomatis dengan pratinjau edit sebelum disimpan, atau gunakan CSV / Excel.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#7F1D1D] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#68151B] shadow-xs ${
+                        isParsingDoc === 'warta' ? 'opacity-70 cursor-wait' : 'cursor-pointer'
+                      }`}
+                    >
+                      {isParsingDoc === 'warta' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isParsingDoc === 'warta' ? 'Membaca...' : 'Import Word / PDF'}</span>
+                      <input
+                        type="file"
+                        accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
+                        onChange={handleImportWartaDocument}
+                        disabled={isParsingDoc !== null}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleExportWartaCsv}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer shadow-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Export CSV</span>
+                    </button>
+                    <label className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-200 cursor-pointer shadow-xs">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Import CSV</span>
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        onChange={handleImportWartaCsv}
+                        className="hidden"
+                      />
+                    </label>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleExportWartaCsv}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer shadow-xs"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Export CSV</span>
-                  </button>
-                  <label className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-200 cursor-pointer shadow-xs">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Import CSV</span>
-                    <input
-                      type="file"
-                      accept=".csv,text/csv"
-                      onChange={handleImportWartaCsv}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                {docImportError?.target === 'warta' && (
+                  <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+                    {docImportError.message}
+                  </p>
+                )}
               </div>
 
               <form
@@ -1693,39 +1838,65 @@ export const AdminDashboardPage: React.FC = () => {
           {/* TAB 2: JADWAL IBADAH */}
           {activeTab === 'jadwal' && (
             <div className="space-y-6">
-              {/* Spreadsheet Google Sheets Sync & Export/Import Card for Jadwal */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-4 dark:border-sky-900/40 dark:bg-sky-950/20">
-                <div className="flex items-center gap-2.5">
-                  <FileSpreadsheet className="h-5 w-5 text-sky-700 dark:text-sky-400 shrink-0" />
-                  <div>
-                    <h3 className="text-xs font-bold text-sky-950 dark:text-sky-200">
-                      Sinkronisasi Google Sheets & Spreadsheet Jadwal
-                    </h3>
-                    <p className="text-[11px] text-sky-900/80 dark:text-sky-300/80">
-                      Export jadwal ibadah ke CSV / Excel atau import dari spreadsheet.
-                    </p>
+              {/* Spreadsheet & Word/PDF Import Card for Jadwal */}
+              <div className="space-y-2.5 rounded-2xl border border-sky-200 bg-sky-50/70 p-4 dark:border-sky-900/40 dark:bg-sky-950/20">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <FileSpreadsheet className="h-5 w-5 text-sky-700 dark:text-sky-400 shrink-0" />
+                    <div>
+                      <h3 className="text-xs font-bold text-sky-950 dark:text-sky-200">
+                        Import Dokumen Jadwal Ibadah (Word / PDF / CSV)
+                      </h3>
+                      <p className="text-[11px] text-sky-900/80 dark:text-sky-300/80">
+                        Unggah tabel jadwal <strong>.docx</strong> atau <strong>.pdf</strong> untuk diperiksa & diedit dulu sebelum disimpan, atau gunakan CSV / Excel.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#7F1D1D] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#68151B] shadow-xs ${
+                        isParsingDoc === 'jadwal' ? 'opacity-70 cursor-wait' : 'cursor-pointer'
+                      }`}
+                    >
+                      {isParsingDoc === 'jadwal' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isParsingDoc === 'jadwal' ? 'Membaca...' : 'Import Word / PDF'}</span>
+                      <input
+                        type="file"
+                        accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
+                        onChange={handleImportJadwalDocument}
+                        disabled={isParsingDoc !== null}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleExportJadwalCsv}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer shadow-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Export CSV</span>
+                    </button>
+                    <label className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3.5 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 dark:border-sky-700 dark:bg-sky-900/40 dark:text-sky-200 cursor-pointer shadow-xs">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Import CSV</span>
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        onChange={handleImportJadwalCsv}
+                        className="hidden"
+                      />
+                    </label>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleExportJadwalCsv}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer shadow-xs"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Export CSV</span>
-                  </button>
-                  <label className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3.5 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 dark:border-sky-700 dark:bg-sky-900/40 dark:text-sky-200 cursor-pointer shadow-xs">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Import CSV</span>
-                    <input
-                      type="file"
-                      accept=".csv,text/csv"
-                      onChange={handleImportJadwalCsv}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                {docImportError?.target === 'jadwal' && (
+                  <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+                    {docImportError.message}
+                  </p>
+                )}
               </div>
 
               <form
@@ -4454,6 +4625,30 @@ export const AdminDashboardPage: React.FC = () => {
         destructive={confirmAction.destructive}
         onConfirm={confirmAction.onConfirm}
         onCancel={() => setConfirmAction((prev) => ({ ...prev, open: false }))}
+      />
+
+      {wartaImportPreview.item && (
+        <DocumentImportModal
+          mode="warta"
+          open={wartaImportPreview.open}
+          fileName={wartaImportPreview.fileName}
+          fileType={wartaImportPreview.fileType}
+          rawText={wartaImportPreview.rawText}
+          initialWarta={wartaImportPreview.item}
+          onClose={() => setWartaImportPreview((prev) => ({ ...prev, open: false }))}
+          onConfirmWarta={handleConfirmWartaImport}
+        />
+      )}
+
+      <DocumentImportModal
+        mode="jadwal"
+        open={jadwalImportPreview.open}
+        fileName={jadwalImportPreview.fileName}
+        fileType={jadwalImportPreview.fileType}
+        rawText={jadwalImportPreview.rawText}
+        initialSchedules={jadwalImportPreview.items}
+        onClose={() => setJadwalImportPreview((prev) => ({ ...prev, open: false }))}
+        onConfirmSchedules={handleConfirmJadwalImport}
       />
     </div>
   );
