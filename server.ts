@@ -14,6 +14,10 @@ import {
 } from './server/authService.ts';
 import { createMediaManager } from './server/mediaService.ts';
 import {
+  runAssistantRequest,
+  validateAssistantRequest,
+} from './server/assistantService.ts';
+import {
   atomicWriteFileSync,
   AUDIO_MIME_BY_EXT,
   buildSafeStoredFileName,
@@ -327,6 +331,47 @@ async function startServer() {
       storageInitialized: fs.existsSync(PORTAL_FILE),
       authReady: auth.getStatus().ready,
     });
+  });
+
+  // ================= ASISTEN JEMAAT AI (READ-ONLY) =================
+  const assistantRateLimits = new Map<string, { count: number; resetAt: number }>();
+  const ASSISTANT_WINDOW_MS = 60_000;
+  const ASSISTANT_MAX_PER_WINDOW = 20;
+
+  app.post('/api/assistant/chat', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const entry = assistantRateLimits.get(clientIp);
+    if (!entry || now >= entry.resetAt) {
+      assistantRateLimits.set(clientIp, { count: 1, resetAt: now + ASSISTANT_WINDOW_MS });
+      if (assistantRateLimits.size > 500) {
+        for (const [k, v] of assistantRateLimits) {
+          if (now >= v.resetAt) assistantRateLimits.delete(k);
+        }
+      }
+    } else if (entry.count >= ASSISTANT_MAX_PER_WINDOW) {
+      res.status(429).json({
+        ok: false,
+        error: 'Terlalu banyak pertanyaan dalam 1 menit. Silakan tunggu sebentar lalu coba lagi.',
+      });
+      return;
+    } else {
+      entry.count += 1;
+    }
+
+    const validated = validateAssistantRequest(req.body);
+    if (!validated.ok) {
+      res.status(400).json({ ok: false, error: validated.error });
+      return;
+    }
+
+    const result = await runAssistantRequest(validated.data);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json(result);
   });
 
   // ================= AUTHENTICATION & ADMIN USERS =================

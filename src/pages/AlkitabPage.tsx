@@ -24,6 +24,7 @@ import {
 import { useBibleDatabase } from '../hooks/useBibleDatabase';
 import { BibleBookmark, useBibleBookmarks } from '../hooks/useBibleBookmarks';
 import { buildBibleVerseSharePayload, SharePayload, triggerWebShare } from '../utils/shareUtils';
+import { setActiveBibleContext } from '../utils/assistantBibleContext';
 
 export const AlkitabPage: React.FC = () => {
   const { data, readingTextClass } = usePortal();
@@ -107,6 +108,24 @@ export const AlkitabPage: React.FC = () => {
   useEffect(() => {
     setChapterInput(String(selectedChapter));
   }, [selectedBookId, selectedChapter]);
+
+  // Share active chapter excerpt with Asisten Jemaat AI (read-only context)
+  useEffect(() => {
+    if (!chapterData || !currentBookMeta?.name) return;
+    const excerpt = (chapterData.verses || [])
+      .slice(0, 25)
+      .map((v) => `${v.verse}. ${v.text}`)
+      .join('\n')
+      .slice(0, 2600);
+    setActiveBibleContext({
+      bookName: currentBookMeta.name,
+      chapter: selectedChapter,
+      excerpt,
+    });
+    return () => {
+      setActiveBibleContext(null);
+    };
+  }, [chapterData, currentBookMeta?.name, selectedChapter]);
 
   // Scroll to highlighted verse once chapter data finishes loading
   useEffect(() => {

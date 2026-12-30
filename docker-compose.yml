@@ -20,6 +20,8 @@ services:
       - ADMIN_PASSCODE=
       # Opsional: isi sandi awal akun Tim Multimedia (role: multimedia), atau atur lewat tab Akun Admin
       - MULTIMEDIA_PASSWORD=
+      # Opsional: isi API key Gemini dari Google AI Studio untuk mengaktifkan Asisten Jemaat AI
+      - GEMINI_API_KEY=
     volumes:
       # Semua database JSON, akun admin (scrypt), rekaman audio, & folder Galeri tersimpan permanen di CasaOS STB
       - /DATA/AppData/gpi-getsemani/data:/app/data
@@ -37,6 +39,10 @@ services:
           description:
             en_us: Optional password for the dedicated multimedia role (Galeri & Khotbah/Renungan)
             id_id: Sandi khusus akun Tim Multimedia untuk tab Galeri dan Khotbah & Renungan
+        - container: GEMINI_API_KEY
+          description:
+            en_us: Optional Gemini API key to enable the congregation AI assistant
+            id_id: Kunci API Gemini opsional untuk mengaktifkan fitur Asisten Jemaat AI
       volumes:
         - container: /app/data
           description:

@@ -4,6 +4,7 @@ import { PortalProvider, usePortal } from './context/PortalContext';
 import { TopNavbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/PWAComponents';
+import { AsistenJemaatWidget } from './components/AsistenJemaatWidget';
 import { BerandaPage } from './pages/BerandaPage';
 import { TataIbadahPage } from './pages/TataIbadahPage';
 import { JadwalIbadahPage } from './pages/JadwalIbadahPage';
@@ -89,6 +90,7 @@ const PortalShell: React.FC = () => {
 
       <Footer />
       <OfflineIndicator />
+      <AsistenJemaatWidget />
     </div>
   );
 };
