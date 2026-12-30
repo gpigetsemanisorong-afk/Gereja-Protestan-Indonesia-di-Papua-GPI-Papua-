@@ -1029,12 +1029,44 @@ self.addEventListener('activate', async () => {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(DIST_DIR, { maxAge: '1d' }));
+    app.use(
+      express.static(DIST_DIR, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const normalizedPath = filePath.replace(/\\/g, '/');
+          const fileName = path.basename(normalizedPath);
+          if (
+            fileName.endsWith('.html') ||
+            fileName === 'sw.js' ||
+            fileName === 'registerSW.js' ||
+            fileName === 'manifest.webmanifest' ||
+            /^workbox-.*\.js$/.test(fileName)
+          ) {
+            res.setHeader(
+              'Cache-Control',
+              'no-store, no-cache, must-revalidate, proxy-revalidate'
+            );
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (normalizedPath.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
         next();
         return;
       }
+      res.setHeader(
+        'Cache-Control',
+        'no-store, no-cache, must-revalidate, proxy-revalidate'
+      );
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(DIST_DIR, 'index.html'));
     });
   }
