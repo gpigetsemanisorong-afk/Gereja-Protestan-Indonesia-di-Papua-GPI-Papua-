@@ -1,16 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import {
   BarChart3,
+  BookOpen,
   BookText,
   CalendarDays,
-  Camera,
   Church,
+  Clapperboard,
   Download,
   FileText,
-  Headphones,
   HeartHandshake,
   Info,
-  Layers,
+  Settings,
   Share2,
   Smartphone,
   Users,
@@ -41,9 +41,9 @@ const MENU_ITEMS: {
     accentClass: 'bg-rose-500/12 text-[#7F1D1D] dark:bg-rose-400/15 dark:text-rose-300',
   },
   {
-    id: 'liturgi-unsur',
-    title: 'Liturgi Wadah',
-    icon: Layers,
+    id: 'alkitab-kidung',
+    title: 'Alkitab & Kidung Pujian',
+    icon: BookOpen,
     accentClass: 'bg-amber-500/12 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300',
   },
   {
@@ -59,9 +59,9 @@ const MENU_ITEMS: {
     accentClass: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
   },
   {
-    id: 'khotbah',
-    title: 'Khotbah & Renungan',
-    icon: Headphones,
+    id: 'multimedia',
+    title: 'Multimedia',
+    icon: Clapperboard,
     accentClass: 'bg-red-500/12 text-[#7F1D1D] dark:bg-amber-400/15 dark:text-amber-300',
   },
   {
@@ -75,12 +75,6 @@ const MENU_ITEMS: {
     title: 'Perangkat Pelayan',
     icon: Users,
     accentClass: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300',
-  },
-  {
-    id: 'galeri',
-    title: 'Galeri Kegiatan',
-    icon: Camera,
-    accentClass: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/15 dark:text-pink-300',
   },
   {
     id: 'keuangan',
@@ -105,6 +99,12 @@ const MENU_ITEMS: {
     title: 'Tentang',
     icon: BookText,
     accentClass: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/15 dark:text-slate-300',
+  },
+  {
+    id: 'pengaturan',
+    title: 'Pengaturan',
+    icon: Settings,
+    accentClass: 'bg-stone-500/12 text-[#7F1D1D] dark:bg-amber-400/15 dark:text-amber-300',
   },
 ];
 

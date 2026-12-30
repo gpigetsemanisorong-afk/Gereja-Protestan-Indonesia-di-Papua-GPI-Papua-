@@ -1,4 +1,43 @@
-import { UnsurLiturgyModel } from '../types/church';
+import { UnsurLiturgyModel, UnsurName } from '../types/church';
+
+export const UNSUR_ORDER: UnsurName[] = ['PERPRI', 'PERWATA', 'PP', 'PAR', 'LANSIA'];
+export const STANDARD_MODEL_CODES = ['Model A', 'Model B', 'Model C', 'Model D'] as const;
+
+const MODEL_ORDER_RANK = (modelCode: string): number => {
+  const match = modelCode.trim().toUpperCase().match(/^MODEL\s+([A-Z])$/);
+  if (match) return match[1].charCodeAt(0) - 65;
+  return 99;
+};
+
+export function sortUnsurModels(models: UnsurLiturgyModel[]): UnsurLiturgyModel[] {
+  return [...models].sort((a, b) => {
+    const unsurDiff = UNSUR_ORDER.indexOf(a.unsur) - UNSUR_ORDER.indexOf(b.unsur);
+    if (unsurDiff !== 0) return unsurDiff;
+    const rankDiff = MODEL_ORDER_RANK(a.modelCode) - MODEL_ORDER_RANK(b.modelCode);
+    if (rankDiff !== 0) return rankDiff;
+    return a.modelCode.localeCompare(b.modelCode);
+  });
+}
+
+export function ensureCompleteUnsurLiturgies(
+  existing: UnsurLiturgyModel[] | undefined,
+  defaults: UnsurLiturgyModel[]
+): UnsurLiturgyModel[] {
+  const current = Array.isArray(existing) ? existing.map((m) => ({ ...m })) : [];
+  const merged = [...current];
+  for (const def of defaults) {
+    const normCode = def.modelCode.trim().toUpperCase();
+    const hasMatch = merged.some(
+      (m) =>
+        m.id === def.id ||
+        (m.unsur === def.unsur && m.modelCode.trim().toUpperCase() === normCode)
+    );
+    if (!hasMatch) {
+      merged.push(def);
+    }
+  }
+  return sortUnsurModels(merged);
+}
 
 export const INITIAL_UNSUR_LITURGIES: UnsurLiturgyModel[] = [
   // ================= PERPRI (4 MODEL: A, B, C, D) =================
@@ -263,7 +302,7 @@ export const INITIAL_UNSUR_LITURGIES: UnsurLiturgyModel[] = [
     ],
   },
 
-  // ================= PERWATA (3 MODEL: A, B, C) =================
+  // ================= PERWATA (4 MODEL: A, B, C, D) =================
   {
     id: 'lit-perwata-a',
     unsur: 'PERWATA',
@@ -413,8 +452,64 @@ export const INITIAL_UNSUR_LITURGIES: UnsurLiturgyModel[] = [
       },
     ],
   },
+  {
+    id: 'lit-perwata-d',
+    unsur: 'PERWATA',
+    modelCode: 'Model D',
+    title: 'Tata Ibadah Doa Syafaat & Pelayanan Kasih PERWATA',
+    subtitle: 'Ibadah Aksi Kasih & Persekutuan Doa Wanita',
+    theme: 'Perempuan Berhikmat, Hati yang Melayani (Amsal 31:26)',
+    occasionHint: 'Digunakan saat ibadah persiapan bakti sosial, kunjungan kasih, atau persekutuan doa bersama PERWATA.',
+    steps: [
+      {
+        id: 'perwata-d-1',
+        order: 1,
+        section: 'Panggilan Beribadah & Nyanyian Pembuka',
+        instruction: 'Peserta berdiri menyanyikan pujian pembuka dengan penuh syukur.',
+        leaderText:
+          'Ia membuka mulutnya dengan hikmat, pengajaran yang lemah lembut ada di lidahnya. Mari memuji Tuhan yang memperlengkapi perempuan Kristen dalam pelayanan.',
+        congregationText: 'Segala kemuliaan bagi Tuhan. Amin.',
+        hymnRef: {
+          book: 'PKJ',
+          number: 2,
+          title: 'Mulia, Mulia Nama-Nya',
+          versesToSing: 'Bait 1',
+        },
+      },
+      {
+        id: 'perwata-d-2',
+        order: 2,
+        section: 'Pembacaan Firman & Refleksi Pelayanan',
+        leaderText:
+          'Pembacaan Alkitab dilanjutkan renungan singkat mengenai peran perempuan dalam membangun keluarga dan jemaat yang penuh kasih.',
+        hymnRef: {
+          book: 'NKB',
+          number: 188,
+          title: 'Tiap Langkahku',
+          versesToSing: 'Bait 1 & Refrein',
+        },
+      },
+      {
+        id: 'perwata-d-3',
+        order: 3,
+        section: 'Doa Syafaat Berantai & Persembahan Syukur',
+        instruction: 'Doa syafaat untuk keluarga jemaat, warga sakit, anak-anak, dan pelayanan gereja.',
+        leaderText:
+          'Tuhan, dengarkanlah doa kaum ibu dan perempuan jemaat-Mu; jadikanlah tangan kami saluran berkat bagi sesama.',
+        congregationText: 'Amin.',
+      },
+      {
+        id: 'perwata-d-4',
+        order: 4,
+        section: 'Berkat & Pengutusan',
+        leaderText:
+          'Anugerah Tuhan Yesus Kristus, kasih Allah Bapa, dan persekutuan Roh Kudus menyertai kita sekalian.',
+        congregationText: 'Amin.',
+      },
+    ],
+  },
 
-  // ================= PP (3 MODEL: A, B, C) =================
+  // ================= PP (4 MODEL: A, B, C, D) =================
   {
     id: 'lit-pp-a',
     unsur: 'PP',
@@ -554,8 +649,55 @@ export const INITIAL_UNSUR_LITURGIES: UnsurLiturgyModel[] = [
       },
     ],
   },
+  {
+    id: 'lit-pp-d',
+    unsur: 'PP',
+    modelCode: 'Model D',
+    title: 'Tata Ibadah Pengutusan & Aksi Sosial Pemuda',
+    subtitle: 'Ibadah Aksi Pelayanan & Kebersamaan PP',
+    theme: 'Iman Tanpa Perbuatan Pada Hakikatnya Adalah Mati (Yakobus 2:17)',
+    occasionHint: 'Digunakan sebelum kegiatan bakti sosial, pelayanan kampung, atau pengutusan pengurus PP.',
+    steps: [
+      {
+        id: 'pp-d-1',
+        order: 1,
+        section: 'Pujian Semangat Pelayanan',
+        instruction: 'Pemuda berdiri dan menyanyikan pujian pembuka dengan sukacita.',
+        leaderText:
+          'Tuhan memanggil orang muda untuk hadir membawa terang, damai, dan kerja nyata di tengah jemaat dan Kota Sorong.',
+        hymnRef: {
+          book: 'KJ',
+          number: 3,
+          title: 'Kami Puji dengan Riang',
+          versesToSing: 'Bait 1 & 2',
+        },
+      },
+      {
+        id: 'pp-d-2',
+        order: 2,
+        section: 'Doa Pembukaan & Renungan Singkat',
+        leaderText:
+          'Pembacaan Firman dan refleksi singkat tentang kerendahan hati, tanggung jawab, serta kerja sama dalam tim pelayanan pemuda.',
+      },
+      {
+        id: 'pp-d-3',
+        order: 3,
+        section: 'Komitmen Pelayanan & Doa Pengutusan',
+        instruction: 'Seluruh peserta saling bergandengan tangan atau berdiri dalam satu lingkaran doa.',
+        leaderText:
+          'Kami mengutus saudara-saudara dalam nama Tuhan Yesus untuk melayani dengan tulus, aman, dan menjadi berkat bagi sesama.',
+        congregationText: 'Amin, kami siap diutus Tuhan.',
+        hymnRef: {
+          book: 'NKB',
+          number: 3,
+          title: 'Terpujilah Allah',
+          versesToSing: 'Bait 1 & 2',
+        },
+      },
+    ],
+  },
 
-  // ================= PAR (3 MODEL: A, B, C) =================
+  // ================= PAR (4 MODEL: A, B, C, D) =================
   {
     id: 'lit-par-a',
     unsur: 'PAR',
@@ -691,8 +833,54 @@ export const INITIAL_UNSUR_LITURGIES: UnsurLiturgyModel[] = [
       },
     ],
   },
+  {
+    id: 'lit-par-d',
+    unsur: 'PAR',
+    modelCode: 'Model D',
+    title: 'Tata Ibadah Syukur HUT & Kebersamaan Keluarga PAR',
+    subtitle: 'Liturgi Syukur Anak & Orang Tua (PAR)',
+    theme: 'Anak-Anak adalah Milik Pusaka dari Tuhan (Mazmur 127:3)',
+    occasionHint: 'Digunakan saat perayaan ulang tahun anak, HUT PAR, atau ibadah gabungan bersama orang tua.',
+    steps: [
+      {
+        id: 'par-d-1',
+        order: 1,
+        section: 'Pujian Sukacita & Ucapan Syukur',
+        instruction: 'Anak-anak bersama guru sekolah minggu dan orang tua menyanyi dengan ceria.',
+        leaderText:
+          'Puji Tuhan! Hari ini kita bersyukur bersama atas kasih Tuhan yang menjaga anak-anak dan keluarga kita setiap hari.',
+        hymnRef: {
+          book: 'KJ',
+          number: 3,
+          title: 'Kami Puji dengan Riang',
+          versesToSing: 'Bait 1 & 2',
+        },
+      },
+      {
+        id: 'par-d-2',
+        order: 2,
+        section: 'Doa Syukur & Cerita Alkitab',
+        leaderText:
+          'Doa syukur dipimpin guru PAR, dilanjutkan cerita Alkitab tentang bertumbuh dalam hikmat, kasih, dan hormat kepada orang tua.',
+      },
+      {
+        id: 'par-d-3',
+        order: 3,
+        section: 'Persembahan Syukur & Pujian Penutup',
+        leaderText:
+          'Tuhan memberkati setiap anak yang rajin bersekolah, beribadah, dan menyayangi keluarga.',
+        hymnRef: {
+          book: 'NR',
+          number: 1,
+          title: 'Haleluya, Pujilah Tuhan',
+          versesToSing: 'Bait 1',
+        },
+        congregationText: 'Amin, terima kasih Tuhan Yesus!',
+      },
+    ],
+  },
 
-  // ================= LANSIA (2 MODEL: A, B) =================
+  // ================= LANSIA (4 MODEL: A, B, C, D) =================
   {
     id: 'lit-lansia-a',
     unsur: 'LANSIA',
@@ -783,6 +971,87 @@ export const INITIAL_UNSUR_LITURGIES: UnsurLiturgyModel[] = [
         section: 'Doa Khusus & Berkat',
         leaderText:
           'Kiranya damai sejahtera Tuhan menjaga hati, tubuh, dan jiwa saudara kekasih sekarang dan selamanya.',
+        congregationText: 'Amin.',
+      },
+    ],
+  },
+  {
+    id: 'lit-lansia-c',
+    unsur: 'LANSIA',
+    modelCode: 'Model C',
+    title: 'Tata Ibadah Syukur HUT & Doa Bersama Keluarga Lansia',
+    subtitle: 'Liturgi Syukur Usia Indah (Ramah Lansia)',
+    theme: 'Uban Adalah Mahkota yang Indah (Amsal 16:31)',
+    occasionHint: 'Cocok untuk perayaan ulang tahun Opa/Oma atau syukur kebersamaan keluarga Lansia. Gunakan tombol A+ bila perlu memperbesar teks.',
+    steps: [
+      {
+        id: 'lansia-c-1',
+        order: 1,
+        section: 'Salam Kasih & Pujian Syukur',
+        instruction: 'Opa, Oma, dan keluarga duduk dengan nyaman.',
+        leaderText:
+          'Kita bersyukur kepada Tuhan yang melimpahkan panjang umur, hikmat, dan penyertaan bagi Opa dan Oma di tengah keluarga.',
+        hymnRef: {
+          book: 'KJ',
+          number: 64,
+          title: 'Bila Kulihat Bintang Gemerlapan',
+          versesToSing: 'Bait 1 & Refrein',
+        },
+      },
+      {
+        id: 'lansia-c-2',
+        order: 2,
+        section: 'Pembacaan Firman & Ucapan Syukur Keluarga',
+        leaderText:
+          '"Sebab oleh aku umurmu diperpanjang, dan tahun-tahun hidupmu ditambah." (Amsal 9:11). Dilanjutkan doa ucapan syukur bersama keluarga.',
+      },
+      {
+        id: 'lansia-c-3',
+        order: 3,
+        section: 'Doa Berkat bagi Opa, Oma & Keturunan',
+        leaderText:
+          'Tuhan memberkati dengan kesehatan yang baik, hati yang damai, dan sukacita yang selalu baru.',
+        congregationText: 'Amin, amin, amin.',
+      },
+    ],
+  },
+  {
+    id: 'lit-lansia-d',
+    unsur: 'LANSIA',
+    modelCode: 'Model D',
+    title: 'Tata Ibadah Saat Teduh & Penghiburan Lansia',
+    subtitle: 'Liturgi Refleksi Pribadi / Kelompok Kecil Lansia',
+    theme: 'Damai Sejahtera-Ku Kuberikan Kepadamu (Yohanes 14:27)',
+    occasionHint: 'Liturgi tenang dan singkat untuk saat teduh bersama, penghiburan masa pemulihan, atau ibadah sore Lansia.',
+    steps: [
+      {
+        id: 'lansia-d-1',
+        order: 1,
+        section: 'Saat Teduh & Nyanyian Pengharapan',
+        instruction: 'Hening sejenak dalam suasana tenang sebelum menyanyi perlahan.',
+        leaderText:
+          'Marilah kita datang kepada Tuhan Yesus yang mengenal setiap kelemahan dan kerinduan hati kita, serta memberi ketenangan sejati.',
+        hymnRef: {
+          book: 'DSL',
+          number: 1,
+          title: 'Di Dalam Taman Getsemani',
+          versesToSing: 'Bait 1 & 2',
+        },
+      },
+      {
+        id: 'lansia-d-2',
+        order: 2,
+        section: 'Sabda Penghiburan & Doa Hening',
+        leaderText:
+          '"Damai sejahtera Kutinggalkan bagimu. Damai sejahtera-Ku Kuberikan kepadamu... janganlah gelisah dan gentar hatimu." (Yohanes 14:27)',
+        congregationText: 'Tuhan Yesus, jadilah sumber damai dan kekuatan kami. Amin.',
+      },
+      {
+        id: 'lansia-d-3',
+        order: 3,
+        section: 'Doa Penutup & Berkat',
+        leaderText:
+          'Kiranya kasih setia Allah yang tak berkesudahan menjaga istirahat dan hari-hari kita dalam damai sejahtera.',
         congregationText: 'Amin.',
       },
     ],

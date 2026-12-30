@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { INITIAL_PORTAL_DATA } from '../data/initialData';
+import { ensureCompleteUnsurLiturgies } from '../data/unsurLiturgiesData';
 import {
   ActivityLogCategory,
   ActivityLogEntry,
@@ -167,10 +168,10 @@ function loadStoredData(): PortalDataState {
         ...INITIAL_PORTAL_DATA.liturgy,
         ...(parsed.liturgy || {}),
       },
-      unsurLiturgies:
-        parsed.unsurLiturgies && parsed.unsurLiturgies.length > 0
-          ? parsed.unsurLiturgies
-          : INITIAL_PORTAL_DATA.unsurLiturgies,
+      unsurLiturgies: ensureCompleteUnsurLiturgies(
+        parsed.unsurLiturgies,
+        INITIAL_PORTAL_DATA.unsurLiturgies
+      ),
       hymns:
         parsed.hymns && parsed.hymns.length > 0
           ? parsed.hymns
@@ -320,7 +321,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const openMenuSheet = useCallback((focusLogin = false) => {
     setFocusAdminLogin(focusLogin);
-    setMenuOpen(true);
+    setMenuOpen(false);
+    setRouteState('pengaturan');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const closeMenuSheet = useCallback(() => {
@@ -338,8 +341,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [isDark]);
 
-  // Persist fontScale
+  // Persist fontScale & apply global root font-size scaling across the entire app
   useEffect(() => {
+    const rootFontSizes: Record<FontScaleLevel, string> = {
+      0: '14.5px',
+      1: '16px',
+      2: '17.5px',
+      3: '19px',
+    };
+    document.documentElement.style.fontSize = rootFontSizes[fontScale];
     try {
       localStorage.setItem(FONT_KEY, String(fontScale));
     } catch {
@@ -411,6 +421,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...prev.liturgy,
             ...(serverData.liturgy || {}),
           },
+          unsurLiturgies: ensureCompleteUnsurLiturgies(
+            serverData.unsurLiturgies ?? prev.unsurLiturgies,
+            INITIAL_PORTAL_DATA.unsurLiturgies
+          ),
           adminAccounts: prev.adminAccounts,
         };
         dataRef.current = merged;

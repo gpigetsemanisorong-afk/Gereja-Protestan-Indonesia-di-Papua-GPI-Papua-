@@ -1,28 +1,26 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PortalProvider, usePortal } from './context/PortalContext';
-import { AppMenuSheet, MobileBottomNav, TopNavbar } from './components/Navbar';
+import { TopNavbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/PWAComponents';
 import { BerandaPage } from './pages/BerandaPage';
 import { TataIbadahPage } from './pages/TataIbadahPage';
-import { LiturgiUnsurPage } from './pages/LiturgiUnsurPage';
 import { JadwalIbadahPage } from './pages/JadwalIbadahPage';
 import { WartaJemaatPage } from './pages/WartaJemaatPage';
-import { KhotbahRenunganPage } from './pages/KhotbahRenunganPage';
-import { NyanyianRohaniPage } from './pages/NyanyianRohaniPage';
-import { AlkitabPage } from './pages/AlkitabPage';
+import { MultimediaPage } from './pages/MultimediaPage';
+import { AlkitabKidungPage } from './pages/AlkitabKidungPage';
 import { KotakDoaLayananPage } from './pages/KotakDoaLayananPage';
-import { GaleriKegiatanPage } from './pages/GaleriKegiatanPage';
 import { PerangkatPelayanPage } from './pages/PerangkatPelayanPage';
 import { LaporanKeuanganPage } from './pages/LaporanKeuanganPage';
 import { DataStatistikPage } from './pages/DataStatistikPage';
 import { ProfilKontakPage } from './pages/ProfilKontakPage';
 import { TentangAplikasiPage } from './pages/TentangAplikasiPage';
+import { PengaturanPage } from './pages/PengaturanPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 
 const PortalShell: React.FC = () => {
-  const { route, menuOpen, openMenuSheet, closeMenuSheet } = usePortal();
+  const { route, openMenuSheet } = usePortal();
 
   const renderPage = () => {
     switch (route) {
@@ -31,17 +29,21 @@ const PortalShell: React.FC = () => {
       case 'tata-ibadah':
         return <TataIbadahPage />;
       case 'liturgi-unsur':
-        return <LiturgiUnsurPage />;
+        return <TataIbadahPage initialTab="wadah" />;
       case 'jadwal':
         return <JadwalIbadahPage />;
       case 'warta':
         return <WartaJemaatPage />;
+      case 'multimedia':
+        return <MultimediaPage />;
       case 'khotbah':
-        return <KhotbahRenunganPage />;
+        return <MultimediaPage initialTab="khotbah" />;
+      case 'alkitab-kidung':
+        return <AlkitabKidungPage />;
       case 'nyanyian':
-        return <NyanyianRohaniPage />;
+        return <AlkitabKidungPage initialTab="kidung" />;
       case 'alkitab':
-        return <AlkitabPage />;
+        return <AlkitabKidungPage initialTab="alkitab" />;
       case 'layanan':
         return <KotakDoaLayananPage initialTab="Lapor Sakit" />;
       case 'kotak-doa':
@@ -49,7 +51,7 @@ const PortalShell: React.FC = () => {
       case 'perangkat-pelayan':
         return <PerangkatPelayanPage />;
       case 'galeri':
-        return <GaleriKegiatanPage />;
+        return <MultimediaPage initialTab="galeri" />;
       case 'keuangan':
         return <LaporanKeuanganPage />;
       case 'statistik':
@@ -58,6 +60,8 @@ const PortalShell: React.FC = () => {
         return <ProfilKontakPage />;
       case 'tentang':
         return <TentangAplikasiPage />;
+      case 'pengaturan':
+        return <PengaturanPage />;
       case 'dashboard':
         return <AdminDashboardPage />;
       default:
@@ -69,7 +73,7 @@ const PortalShell: React.FC = () => {
     <div className="min-h-screen bg-[#F4F6F9] text-stone-900 transition-colors dark:bg-[#0D1015] dark:text-stone-100">
       <TopNavbar onOpenMenu={() => openMenuSheet(false)} />
 
-      <main className="mx-auto max-w-[1200px] px-4 pb-24 pt-4 md:px-6 md:pb-8 md:pt-6">
+      <main className="mx-auto max-w-[1200px] px-4 pb-8 pt-4 md:px-6 md:pt-6">
         <AnimatePresence mode="wait">
           <motion.div
             key={route}
@@ -84,8 +88,6 @@ const PortalShell: React.FC = () => {
       </main>
 
       <Footer />
-      <MobileBottomNav menuOpen={menuOpen} onOpenMenu={() => openMenuSheet(false)} />
-      <AppMenuSheet open={menuOpen} onClose={closeMenuSheet} />
       <OfflineIndicator />
     </div>
   );

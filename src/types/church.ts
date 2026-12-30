@@ -7,6 +7,8 @@ export type PageRoute =
   | 'jadwal'
   | 'warta'
   | 'khotbah'
+  | 'multimedia'
+  | 'alkitab-kidung'
   | 'nyanyian'
   | 'alkitab'
   | 'layanan'
@@ -17,6 +19,7 @@ export type PageRoute =
   | 'statistik'
   | 'profil'
   | 'tentang'
+  | 'pengaturan'
   | 'dashboard';
 
 export type HymnBook = 'KJ' | 'PKJ' | 'NKB' | 'DSL' | 'NR';

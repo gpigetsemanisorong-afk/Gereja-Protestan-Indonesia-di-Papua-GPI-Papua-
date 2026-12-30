@@ -6,8 +6,8 @@ export const Footer: React.FC = () => {
   const { data, setRoute, currentUserRole, currentUsername, logoutAdmin, openMenuSheet } = usePortal();
 
   return (
-    <footer className="mt-12 hidden border-t border-stone-200/70 bg-white/70 py-7 dark:border-stone-800/80 dark:bg-[#161A22]/70 md:block">
-      <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-6">
+    <footer className="mt-10 border-t border-stone-200/70 bg-white/70 py-6 dark:border-stone-800/80 dark:bg-[#161A22]/70 md:mt-12 md:py-7 print:hidden">
+      <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-4 px-4 sm:px-6 md:flex-row md:items-center">
         <div className="min-w-0">
           <p className="text-sm font-bold text-[#7F1D1D] dark:text-amber-400">
             {data.profile.name}

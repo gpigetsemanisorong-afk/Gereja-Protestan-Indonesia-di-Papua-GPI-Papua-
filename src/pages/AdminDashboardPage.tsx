@@ -48,6 +48,7 @@ import {
 } from '../services/localServerApi';
 import { KhotbahAdminTab } from '../components/admin/KhotbahAdminTab';
 import { GaleriAdminTab } from '../components/admin/GaleriAdminTab';
+import { sortUnsurModels } from '../data/unsurLiturgiesData';
 import {
   ActivityLogCategory,
   FinanceEntry,
@@ -2327,24 +2328,33 @@ export const AdminDashboardPage: React.FC = () => {
                       })}
                     </div>
 
-                    {/* Model Picker for selected Unsur */}
-                    <div className="mt-3 flex flex-wrap gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
-                      {data.unsurLiturgies
-                        .filter((m) => m.unsur === adminSelectedUnsur)
-                        .map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => selectUnsurModelForEdit(m)}
-                            className={`min-h-[36px] rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                              editingUnsurModelId === m.id
-                                ? 'border-[#7F1D1D] bg-amber-50 text-[#7F1D1D] dark:border-amber-500 dark:bg-amber-950/30 dark:text-amber-300'
-                                : 'border-stone-200 bg-stone-50 text-stone-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300'
-                            }`}
-                          >
-                            {m.modelCode}
-                          </button>
+                    {/* Model Picker Dropdown for selected Unsur */}
+                    <div className="mt-3 border-t border-stone-100 pt-3 dark:border-stone-800">
+                      <label
+                        htmlFor="admin-unsur-model-select"
+                        className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400"
+                      >
+                        Pilih Model Liturgi {adminSelectedUnsur} (Model A–D)
+                      </label>
+                      <select
+                        id="admin-unsur-model-select"
+                        value={editingUnsurModelId}
+                        onChange={(e) => {
+                          const target = data.unsurLiturgies.find(
+                            (m) => m.id === e.target.value
+                          );
+                          if (target) selectUnsurModelForEdit(target);
+                        }}
+                        className="w-full min-h-[42px] rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-sm font-semibold text-stone-900 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 sm:max-w-lg cursor-pointer"
+                      >
+                        {sortUnsurModels(
+                          data.unsurLiturgies.filter((m) => m.unsur === adminSelectedUnsur)
+                        ).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.modelCode} — {m.title}
+                          </option>
                         ))}
+                      </select>
                     </div>
                   </div>
 
