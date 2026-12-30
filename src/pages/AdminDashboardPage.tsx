@@ -16,6 +16,7 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
+  Headphones,
   Heart,
   History,
   Image as ImageIcon,
@@ -40,10 +41,13 @@ import { useBibleDatabase } from '../hooks/useBibleDatabase';
 import { usePrayerBox } from '../hooks/usePrayerBox';
 import { PRAYER_CATEGORIES, PRAYER_STATUSES } from '../services/prayerBoxService';
 import {
+  fetchServerAdminUsers,
   listServerUploads,
   ServerUploadItem,
   uploadFileToServer,
 } from '../services/localServerApi';
+import { KhotbahAdminTab } from '../components/admin/KhotbahAdminTab';
+import { GaleriAdminTab } from '../components/admin/GaleriAdminTab';
 import {
   ActivityLogCategory,
   FinanceEntry,
@@ -54,6 +58,7 @@ import {
   PrayerRequest,
   PrayerStatus,
   SektorName,
+  ServerAdminUser,
   ServiceSchedule,
   UnitName,
   UnsurLiturgyModel,
@@ -75,6 +80,7 @@ type AdminTab =
   | 'jadwal'
   | 'warta'
   | 'liturgi'
+  | 'khotbah'
   | 'nyanyian'
   | 'galeri'
   | 'kotak-doa'
@@ -95,6 +101,9 @@ export const AdminDashboardPage: React.FC = () => {
     currentUserRole,
     currentUsername,
     logoutAdmin,
+    sessionExpiredMessage,
+    clearSessionExpired,
+    isVerifyingSession,
     openMenuSheet,
     googleUser,
     isGoogleConnected,
@@ -115,11 +124,18 @@ export const AdminDashboardPage: React.FC = () => {
     serverSaveError,
     claimCasaOsStorage,
     unlockCasaOsStorage,
+    resetServerUserPassword,
     saveNowToCasaOs,
   } = usePortal();
 
   const isSuperUser = currentUserRole === 'superuser';
-  const [activeTab, setActiveTab] = useState<AdminTab>('warta');
+  const isMultimedia = currentUserRole === 'multimedia';
+  const [activeTab, setActiveTab] = useState<AdminTab>(() =>
+    currentUserRole === 'multimedia' ? 'galeri' : 'warta'
+  );
+  const [serverUsers, setServerUsers] = useState<ServerAdminUser[]>([]);
+  const [serverUsersLoading, setServerUsersLoading] = useState(false);
+  const [newPassMultimedia, setNewPassMultimedia] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [logSearch, setLogSearch] = useState('');
   const [logCategoryFilter, setLogCategoryFilter] = useState<'Semua' | ActivityLogCategory>('Semua');
@@ -290,19 +306,80 @@ export const AdminDashboardPage: React.FC = () => {
       ? `https://docs.google.com/spreadsheets/d/${data.syncConfig.masterHymnsSheetId}`
       : '');
 
+  useEffect(() => {
+    if (isMultimedia && activeTab !== 'galeri' && activeTab !== 'khotbah') {
+      setActiveTab('galeri');
+    }
+  }, [isMultimedia, activeTab]);
+
+  useEffect(() => {
+    if (activeTab === 'akun' && isSuperUser && isServerAuthenticated) {
+      setServerUsersLoading(true);
+      void fetchServerAdminUsers().then((res) => {
+        if (res.ok) setServerUsers(res.users);
+        setServerUsersLoading(false);
+      });
+    }
+  }, [activeTab, isSuperUser, isServerAuthenticated]);
+
   const showToast = (msg: string) => {
     setFeedback(msg);
     setTimeout(() => setFeedback(null), 4000);
   };
 
-  if (currentUserRole === 'jemaat' || !currentUserRole) {
+  if (isVerifyingSession) {
     return (
       <div className="mx-auto max-w-md rounded-[28px] bg-white p-8 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-[#161A22]">
         <p className="text-sm font-bold text-stone-900 dark:text-stone-100">
-          Anda belum masuk sebagai Majelis / Admin.
+          Memverifikasi sesi admin ke server...
+        </p>
+      </div>
+    );
+  }
+
+  if (sessionExpiredMessage && !isServerAuthenticated) {
+    return (
+      <div className="mx-auto max-w-md rounded-[28px] border border-amber-300 bg-amber-50 p-8 text-center shadow-sm dark:border-amber-800/60 dark:bg-amber-950/30">
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-200/70 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+          <AlertTriangle className="h-6 w-6" />
+        </div>
+        <p className="text-base font-bold text-amber-950 dark:text-amber-200">
+          Sesi Admin Berakhir (401)
+        </p>
+        <p className="mt-2 text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/80">
+          {sessionExpiredMessage}
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              clearSessionExpired();
+              setRoute('beranda');
+            }}
+            className="inline-flex min-h-[42px] items-center justify-center rounded-full bg-white px-5 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:bg-[#1E232D] dark:text-stone-200 cursor-pointer"
+          >
+            Ke Beranda
+          </button>
+          <button
+            type="button"
+            onClick={() => openMenuSheet(true)}
+            className="inline-flex min-h-[42px] items-center justify-center rounded-full bg-[#7F1D1D] px-5 text-xs font-bold text-white hover:bg-[#68151B] cursor-pointer"
+          >
+            Login Ulang
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentUserRole === 'jemaat' || !currentUserRole || !isServerAuthenticated) {
+    return (
+      <div className="mx-auto max-w-md rounded-[28px] bg-white p-8 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:bg-[#161A22]">
+        <p className="text-sm font-bold text-stone-900 dark:text-stone-100">
+          Autentikasi Server Diperlukan
         </p>
         <p className="mt-2 text-xs leading-relaxed text-stone-500 dark:text-stone-400">
-          Silakan masuk melalui menu Pengaturan untuk mengedit warta, jadwal, liturgi, dan data jemaat.
+          Silakan masuk melalui menu Pengaturan menggunakan akun admin atau Tim Multimedia yang terverifikasi langsung di server CasaOS.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -317,7 +394,7 @@ export const AdminDashboardPage: React.FC = () => {
             onClick={() => openMenuSheet(true)}
             className="inline-flex min-h-[42px] items-center justify-center rounded-full bg-[#7F1D1D] px-5 text-xs font-semibold text-white hover:bg-[#68151B] cursor-pointer"
           >
-            Masuk di Pengaturan
+            Login Ulang
           </button>
         </div>
       </div>
@@ -329,12 +406,14 @@ export const AdminDashboardPage: React.FC = () => {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     superOnly?: boolean;
+    multimediaAllowed?: boolean;
   }[] = [
     { id: 'warta', label: 'Warta Jemaat', icon: FileText },
     { id: 'jadwal', label: 'Jadwal Ibadah', icon: CalendarDays },
     { id: 'liturgi', label: 'Tata Ibadah', icon: Church },
+    { id: 'khotbah', label: 'Khotbah & Renungan', icon: Headphones, multimediaAllowed: true },
     { id: 'nyanyian', label: 'Kidung Pujian', icon: Music },
-    { id: 'galeri', label: 'Galeri', icon: ImageIcon },
+    { id: 'galeri', label: 'Galeri', icon: ImageIcon, multimediaAllowed: true },
     { id: 'kotak-doa', label: 'Kotak Doa', icon: Heart },
     { id: 'keuangan', label: 'Keuangan', icon: Wallet, superOnly: true },
     { id: 'statistik', label: 'Data & Statistik', icon: BarChart3, superOnly: true },
@@ -344,7 +423,10 @@ export const AdminDashboardPage: React.FC = () => {
   ];
 
   const pendingPrayerCount = allPrayers.filter((p) => p.status === 'Menunggu').length;
-  const allowedTabs = tabs.filter((t) => !t.superOnly || isSuperUser);
+  const allowedTabs = tabs.filter((t) => {
+    if (isMultimedia) return Boolean(t.multimediaAllowed);
+    return !t.superOnly || isSuperUser;
+  });
   const currentAccount = data.adminAccounts.find((a) => a.username === currentUsername);
 
   // Handlers
@@ -923,25 +1005,29 @@ export const AdminDashboardPage: React.FC = () => {
     showToast('Transaksi keuangan berhasil dicatat.');
   };
 
-  const handleResetAdminPassword = (targetUsername: 'admin1' | 'admin2', newPassword: string) => {
-    if (newPassword.trim().length < 4) {
-      showToast('Kata sandi minimal 4 karakter.');
+  const handleResetAdminPassword = async (
+    targetUsername: 'admin1' | 'admin2' | 'multimedia',
+    newPassword: string
+  ) => {
+    const clean = newPassword.trim();
+    if (clean.length < 6) {
+      showToast('Kata sandi baru minimal 6 karakter.');
       return;
     }
-    updateData((prev) => ({
-      ...prev,
-      adminAccounts: prev.adminAccounts.map((acc) =>
-        acc.username === targetUsername ? { ...acc, password: newPassword.trim() } : acc
-      ),
-    }));
-    logActivity({
-      category: 'Akun',
-      action: 'Reset Sandi Akun Admin',
-      detail: `Kata sandi untuk akun "${targetUsername}" diperbarui.`,
-    });
+    const res = await resetServerUserPassword(targetUsername, clean);
+    if (!res.ok) {
+      showToast(res.error || `Gagal memperbarui kata sandi "${targetUsername}" di server.`);
+      return;
+    }
     if (targetUsername === 'admin1') setNewPassAdmin1('');
     if (targetUsername === 'admin2') setNewPassAdmin2('');
-    showToast(`Kata sandi akun ${targetUsername} berhasil diatur ulang.`);
+    if (targetUsername === 'multimedia') setNewPassMultimedia('');
+    const usersRes = await fetchServerAdminUsers();
+    if (usersRes.ok) setServerUsers(usersRes.users);
+    showToast(
+      res.message ||
+        `Kata sandi akun "${targetUsername}" berhasil diperbarui di data/admin-users.json.`
+    );
   };
 
   const handleImportExternalStats = async () => {
@@ -2827,116 +2913,17 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 4: GALERI */}
-          {activeTab === 'galeri' && (
-            <div className="space-y-6">
-              <form
-                onSubmit={handleAddGallery}
-                className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900"
-              >
-                <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
-                  Tambah Dokumentasi Galeri
-                </h2>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input
-                    type="text"
-                    required
-                    value={galTitle}
-                    onChange={(e) => setGalTitle(e.target.value)}
-                    placeholder="Judul Foto / Kegiatan"
-                    className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
-                  />
-                  <input
-                    type="text"
-                    value={galDate}
-                    onChange={(e) => setGalDate(e.target.value)}
-                    placeholder="Bulan / Tahun"
-                    className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
-                  />
-                </div>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <input
-                    type="text"
-                    value={galImageUrl}
-                    onChange={(e) => setGalImageUrl(e.target.value)}
-                    placeholder="URL Gambar atau /uploads/..."
-                    className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
-                  />
-                  <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#7F1D1D]/40 bg-[#7F1D1D]/5 px-3.5 py-2 text-xs font-semibold text-[#7F1D1D] hover:bg-[#7F1D1D]/10 dark:border-amber-400/40 dark:bg-amber-400/10 dark:text-amber-300">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>{isUploadingGalAdmin ? 'Mengunggah...' : 'Unggah ke CasaOS'}</span>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      disabled={isUploadingGalAdmin}
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        setIsUploadingGalAdmin(true);
-                        const res = await uploadFileToServer(file);
-                        setIsUploadingGalAdmin(false);
-                        if (res.ok && res.url) {
-                          setGalImageUrl(res.url);
-                          showToast(`Foto berhasil disimpan ke CasaOS (${res.fileName}).`);
-                        } else {
-                          showToast(
-                            res.error || 'Buka kunci sesi penyimpanan CasaOS terlebih dahulu di tab CasaOS & Cloud.'
-                          );
-                        }
-                        e.target.value = '';
-                      }}
-                      className="sr-only"
-                    />
-                  </label>
-                </div>
-                <input
-                  type="text"
-                  value={galCaption}
-                  onChange={(e) => setGalCaption(e.target.value)}
-                  placeholder="Keterangan singkat..."
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#7F1D1D] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Tambah ke Galeri</span>
-                </button>
-              </form>
+          {/* TAB: KHOTBAH & RENUNGAN (AUDIO CASAOS) */}
+          {activeTab === 'khotbah' && (
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900">
+              <KhotbahAdminTab />
+            </div>
+          )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {data.gallery.map((g) => (
-                  <div
-                    key={g.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3.5 dark:border-stone-800 dark:bg-stone-900"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-stone-900 dark:text-stone-100">
-                        {g.title}
-                      </p>
-                      <p className="truncate text-xs text-stone-500">{g.date}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateData((prev) => ({
-                          ...prev,
-                          gallery: prev.gallery.filter((x) => x.id !== g.id),
-                        }));
-                        logActivity({
-                          category: 'Galeri',
-                          action: 'Hapus Foto Galeri',
-                          detail: `${g.title} (${g.date})`,
-                        });
-                      }}
-                      className="rounded-lg p-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+          {/* TAB 4: GALERI (KURASI FOLDER CASAOS) */}
+          {activeTab === 'galeri' && (
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900">
+              <GaleriAdminTab />
             </div>
           )}
 
@@ -3142,53 +3129,113 @@ export const AdminDashboardPage: React.FC = () => {
           {/* TAB 7: AKUN ADMIN (SUPER USER ONLY) */}
           {activeTab === 'akun' && isSuperUser && (
             <div className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900">
-              <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
-                Manajemen & Reset Sandi Akun Admin
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                    Manajemen &amp; Reset Sandi Akun Admin (Server CasaOS)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+                    Seluruh perubahan langsung disimpan terenkripsi (scrypt) ke{' '}
+                    <code className="rounded bg-stone-100 px-1 py-0.5 dark:bg-stone-800">
+                      data/admin-users.json
+                    </code>
+                    .
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setServerUsersLoading(true);
+                    void fetchServerAdminUsers().then((res) => {
+                      if (res.ok) setServerUsers(res.users);
+                      setServerUsersLoading(false);
+                    });
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-stone-200 px-3.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 dark:border-stone-700 dark:text-stone-200 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${serverUsersLoading ? 'animate-spin' : ''}`} />
+                  <span>Segarkan</span>
+                </button>
+              </div>
 
               <div className="space-y-4">
-                {data.adminAccounts
-                  .filter((a) => a.username !== 'superuser')
-                  .map((acc) => {
-                    const isA1 = acc.username === 'admin1';
-                    const val = isA1 ? newPassAdmin1 : newPassAdmin2;
-                    const setVal = isA1 ? setNewPassAdmin1 : setNewPassAdmin2;
-                    return (
-                      <div
-                        key={acc.username}
-                        className="rounded-xl border border-stone-200 p-4 dark:border-stone-800"
-                      >
+                {(serverUsers.length > 0
+                  ? serverUsers.filter((u) => u.username !== 'superuser')
+                  : data.adminAccounts
+                      .filter((a) => a.username !== 'superuser' && a.username !== 'jemaat')
+                      .map((a) => ({
+                        username: a.username,
+                        role: a.role as 'admin1' | 'admin2' | 'multimedia',
+                        displayName: a.displayName,
+                        title: a.title,
+                        permissionsSummary: a.permissionsSummary,
+                        hasPassword: false,
+                        updatedAt: '',
+                      }))
+                ).map((acc) => {
+                  const val =
+                    acc.username === 'admin1'
+                      ? newPassAdmin1
+                      : acc.username === 'admin2'
+                      ? newPassAdmin2
+                      : newPassMultimedia;
+                  const setVal =
+                    acc.username === 'admin1'
+                      ? setNewPassAdmin1
+                      : acc.username === 'admin2'
+                      ? setNewPassAdmin2
+                      : setNewPassMultimedia;
+                  return (
+                    <div
+                      key={acc.username}
+                      className="rounded-xl border border-stone-200 p-4 dark:border-stone-800"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-sm font-bold text-stone-900 dark:text-stone-100">
                           {acc.title} ({acc.username})
                         </p>
-                        <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-                          {acc.permissionsSummary}
-                        </p>
-                        <p className="mt-1 text-xs text-stone-500">
-                          Sandi aktif saat ini:{' '}
-                          <code className="font-tabular font-semibold text-stone-800 dark:text-stone-200">
-                            {acc.password}
-                          </code>
-                        </p>
-                        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                          <input
-                            type="text"
-                            value={val}
-                            onChange={(e) => setVal(e.target.value)}
-                            placeholder={`Sandi baru untuk ${acc.username}...`}
-                            className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleResetAdminPassword(acc.username as 'admin1' | 'admin2', val)}
-                            className="min-h-[40px] rounded-xl bg-[#7F1D1D] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-                          >
-                            Reset Sandi
-                          </button>
-                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            acc.hasPassword
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                          }`}
+                        >
+                          {acc.hasPassword ? 'Sandi Aktif di Server' : 'Belum Diatur'}
+                        </span>
                       </div>
-                    );
-                  })}
+                      <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+                        {acc.permissionsSummary}
+                      </p>
+                      {acc.updatedAt && (
+                        <p className="mt-1 text-[11px] text-stone-400">
+                          Pembaruan terakhir: {new Date(acc.updatedAt).toLocaleString('id-ID')}
+                        </p>
+                      )}
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="password"
+                          value={val}
+                          onChange={(e) => setVal(e.target.value)}
+                          placeholder={`Sandi baru untuk ${acc.username} (min. 6 karakter)...`}
+                          className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-800"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleResetAdminPassword(
+                              acc.username as 'admin1' | 'admin2' | 'multimedia',
+                              val
+                            )
+                          }
+                          className="min-h-[40px] rounded-xl bg-[#7F1D1D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#68151B] cursor-pointer"
+                        >
+                          Simpan ke Server
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="border-t border-stone-100 pt-4 dark:border-stone-800">

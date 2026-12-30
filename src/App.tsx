@@ -9,6 +9,7 @@ import { TataIbadahPage } from './pages/TataIbadahPage';
 import { LiturgiUnsurPage } from './pages/LiturgiUnsurPage';
 import { JadwalIbadahPage } from './pages/JadwalIbadahPage';
 import { WartaJemaatPage } from './pages/WartaJemaatPage';
+import { KhotbahRenunganPage } from './pages/KhotbahRenunganPage';
 import { NyanyianRohaniPage } from './pages/NyanyianRohaniPage';
 import { AlkitabPage } from './pages/AlkitabPage';
 import { KotakDoaLayananPage } from './pages/KotakDoaLayananPage';
@@ -35,6 +36,8 @@ const PortalShell: React.FC = () => {
         return <JadwalIbadahPage />;
       case 'warta':
         return <WartaJemaatPage />;
+      case 'khotbah':
+        return <KhotbahRenunganPage />;
       case 'nyanyian':
         return <NyanyianRohaniPage />;
       case 'alkitab':

@@ -22,8 +22,9 @@ RUN npm install --omit=dev --legacy-peer-deps --no-audit --no-fund
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server.ts ./server.ts
+COPY --from=builder /app/server ./server
 
-RUN mkdir -p /app/data/uploads
+RUN mkdir -p /app/data/uploads /app/data/audio /app/data/Galeri
 
 EXPOSE 3000
 

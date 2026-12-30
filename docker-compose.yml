@@ -9,32 +9,44 @@ services:
     image: gpi-getsemani-portal:latest
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3080:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
       - DATA_DIR=/app/data
-      # Opsional: isi sandi server Anda di sini, atau kosongkan untuk membuat sandi saat aktivasi pertama di Dashboard
+      # Opsional tapi disarankan: isi string acak panjang agar sesi login tetap aktif walau container restart
+      - SESSION_SECRET=
+      # Opsional: isi sandi master admin di sini, atau kosongkan untuk aktivasi pertama lewat Dashboard
       - ADMIN_PASSCODE=
+      # Opsional: isi sandi awal akun Tim Multimedia (role: multimedia), atau atur lewat tab Akun Admin
+      - MULTIMEDIA_PASSWORD=
     volumes:
-      # Semua database JSON & foto galeri tersimpan langsung di folder CasaOS STB
+      # Semua database JSON, akun admin (scrypt), rekaman audio, & folder Galeri tersimpan permanen di CasaOS STB
       - /DATA/AppData/gpi-getsemani/data:/app/data
     x-casaos:
       envs:
+        - container: SESSION_SECRET
+          description:
+            en_us: Random secret string for signing HMAC admin session tokens across restarts
+            id_id: Kunci acak rahasia untuk menjaga sesi login admin & multimedia tetap aktif saat container restart
         - container: ADMIN_PASSCODE
           description:
-            en_us: Admin passcode for saving portal data & uploading media to CasaOS disk
-            id_id: Sandi server admin untuk menyimpan data & mengunggah foto ke disk CasaOS
+            en_us: Optional master admin passcode (leave empty to claim initial password in Dashboard)
+            id_id: Sandi master admin server (kosongkan untuk membuat sandi saat aktivasi pertama di Dashboard)
+        - container: MULTIMEDIA_PASSWORD
+          description:
+            en_us: Optional password for the dedicated multimedia role (Galeri & Khotbah/Renungan)
+            id_id: Sandi khusus akun Tim Multimedia untuk tab Galeri dan Khotbah & Renungan
       volumes:
         - container: /app/data
           description:
-            en_us: Persistent storage for portal JSON database and uploaded photos
-            id_id: Penyimpanan permanen database portal & foto kegiatan jemaat
+            en_us: Persistent storage for JSON database, admin hashes, audio sermons, and curated gallery folders
+            id_id: Penyimpanan permanen database JSON, akun admin, audio khotbah (data/audio), dan folder Galeri (data/Galeri)
       ports:
         - container: "3000"
           description:
-            en_us: Web Portal UI Port
-            id_id: Port Web Portal Jemaat
+            en_us: Web Portal UI Port (mapped to host 3080)
+            id_id: Port Web Portal Jemaat (di-mapping ke port host 3080)
 
 x-casaos:
   architectures:
@@ -50,10 +62,10 @@ x-casaos:
     id_id: Portal Gereja Mandiri dengan penyimpanan lokal di STB CasaOS
   developer: GPI Getsemani Sorong
   author: GPI Getsemani Sorong
-  icon: http://localhost:3000/pwa-192x192.png
+  icon: http://localhost:3080/pwa-192x192.png
   title:
     en_us: GPI Getsemani Portal
     id_id: Portal GPI Getsemani
   category: Self-Hosted
-  port_map: "3000"
+  port_map: "3080"
   index: /

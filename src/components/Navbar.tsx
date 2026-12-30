@@ -42,6 +42,7 @@ const ROUTE_TITLES: Record<PageRoute, string> = {
   'liturgi-unsur': 'Liturgi Wadah',
   jadwal: 'Jadwal Ibadah',
   warta: 'Warta Jemaat',
+  khotbah: 'Khotbah & Renungan',
   nyanyian: 'Kidung Pujian',
   alkitab: 'Alkitab',
   layanan: 'Kotak Doa & Layanan Jemaat',
@@ -92,6 +93,11 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     focusAdminLogin,
     loginAdmin,
     logoutAdmin,
+    sessionExpiredMessage,
+    clearSessionExpired,
+    serverStatus,
+    claimCasaOsStorage,
+    resetServerUserPassword,
     googleUser,
     isGoogleConnected,
     isSyncingWorkspace,
@@ -130,10 +136,16 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+
+  const [claimPasscode, setClaimPasscode] = useState('');
+  const [claimMultiPasscode, setClaimMultiPasscode] = useState('');
+  const [claimLoading, setClaimLoading] = useState(false);
 
   const [showAccountPasswords, setShowAccountPasswords] = useState(false);
   const [passAdmin1, setPassAdmin1] = useState('');
   const [passAdmin2, setPassAdmin2] = useState('');
+  const [passMultimedia, setPassMultimedia] = useState('');
 
   const [confirmBibleReset, setConfirmBibleReset] = useState(false);
   const [confirmDemoReset, setConfirmDemoReset] = useState(false);
@@ -170,6 +182,8 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       ? 'Admin 1 · Sekretaris'
       : currentUserRole === 'admin2'
       ? 'Admin 2 · Ibadah'
+      : currentUserRole === 'multimedia'
+      ? 'Tim Multimedia · Galeri & Audio'
       : currentUsername
       ? 'Warga Jemaat'
       : 'Akses Terbuka · Umum';
@@ -179,40 +193,67 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     onClose();
   };
 
-  const handleAdminLoginSubmit = (e: React.FormEvent) => {
+  const handleAdminLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-    const res = loginAdmin(username, password);
-    if (!res.ok) {
-      setLoginError(res.message);
+    setLoginLoading(true);
+    try {
+      const res = await loginAdmin(username, password);
+      if (!res.ok) {
+        setLoginError(res.message);
+        return;
+      }
+      setUsername('');
+      setPassword('');
+      setShowLoginForm(false);
+      clearSessionExpired();
+      onClose();
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleInitialClaimSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    if (claimPasscode.trim().length < 6) {
+      setLoginError('Sandi aktivasi Super User minimal 6 karakter.');
       return;
     }
-    setUsername('');
-    setPassword('');
+    setClaimLoading(true);
+    const res = await claimCasaOsStorage(
+      claimPasscode.trim(),
+      claimMultiPasscode.trim().length >= 6 ? claimMultiPasscode.trim() : undefined
+    );
+    setClaimLoading(false);
+    if (!res.ok) {
+      setLoginError(res.error || 'Gagal mengaktivasi akun admin server.');
+      return;
+    }
+    setClaimPasscode('');
+    setClaimMultiPasscode('');
     setShowLoginForm(false);
     onClose();
   };
 
-  const handleResetAdminPassword = (targetUsername: 'admin1' | 'admin2', nextPass: string) => {
+  const handleResetAdminPassword = async (
+    targetUsername: 'admin1' | 'admin2' | 'multimedia',
+    nextPass: string
+  ) => {
     const clean = nextPass.trim();
-    if (clean.length < 4) {
-      showToast('Kata sandi baru minimal 4 karakter.');
+    if (clean.length < 6) {
+      showToast('Kata sandi baru server minimal 6 karakter.');
       return;
     }
-    updateData((prev) => ({
-      ...prev,
-      adminAccounts: prev.adminAccounts.map((acc) =>
-        acc.username === targetUsername ? { ...acc, password: clean } : acc
-      ),
-    }));
-    logActivity({
-      category: 'Akun',
-      action: 'Reset Kata Sandi Admin',
-      detail: `Kata sandi akun ${targetUsername} diperbarui melalui Pengaturan.`,
-    });
+    const res = await resetServerUserPassword(targetUsername, clean);
+    if (!res.ok) {
+      showToast(res.error || `Gagal memperbarui sandi ${targetUsername} di server.`);
+      return;
+    }
     if (targetUsername === 'admin1') setPassAdmin1('');
     if (targetUsername === 'admin2') setPassAdmin2('');
-    showToast(`Kata sandi ${targetUsername} berhasil diperbarui.`);
+    if (targetUsername === 'multimedia') setPassMultimedia('');
+    showToast(`Kata sandi ${targetUsername} berhasil disinkronkan ke server.`);
   };
 
   return (
@@ -346,94 +387,156 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 </button>
               )}
 
-              {/* Inline Admin Login Form */}
+              {/* Inline Admin Login / Initial Claim Form */}
               {!isAdminLoggedIn && showLoginForm && (
-                <form
-                  onSubmit={handleAdminLoginSubmit}
-                  className="mt-4 space-y-3 border-t border-stone-100 pt-4 dark:border-stone-800"
-                >
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                      Masuk Pengurus / Admin Bertugas
-                    </p>
-                    <span className="text-[11px] text-stone-500 dark:text-stone-400">
-                      Kelola Data Pelayanan
-                    </span>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="settings-admin-username"
-                      className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300"
-                    >
-                      Username
-                    </label>
-                    <div className="relative mt-1">
-                      <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
-                      <input
-                        id="settings-admin-username"
-                        type="text"
-                        required
-                        autoComplete="username"
-                        value={username}
-                        onChange={(e) => {
-                          setUsername(e.target.value);
-                          if (loginError) setLoginError(null);
-                        }}
-                        placeholder="Masukkan username admin"
-                        className="h-11 w-full rounded-2xl bg-[#F4F6F9] pl-10 pr-4 text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7F1D1D] dark:bg-[#161A22] dark:text-stone-100 dark:focus:ring-amber-400"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="settings-admin-password"
-                      className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300"
-                    >
-                      Kata Sandi
-                    </label>
-                    <div className="relative mt-1">
-                      <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
-                      <input
-                        id="settings-admin-password"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        autoComplete="current-password"
-                        value={password}
-                        onChange={(e) => {
-                          setPassword(e.target.value);
-                          if (loginError) setLoginError(null);
-                        }}
-                        placeholder="Masukkan kata sandi"
-                        className="h-11 w-full rounded-2xl bg-[#F4F6F9] pl-10 pr-11 text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7F1D1D] dark:bg-[#161A22] dark:text-stone-100 dark:focus:ring-amber-400"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-stone-400 hover:bg-stone-200/60 hover:text-stone-700 dark:hover:bg-stone-700 dark:hover:text-stone-200 cursor-pointer"
-                        aria-label={showPassword ? 'Sembunyikan Kata Sandi' : 'Tampilkan Kata Sandi'}
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {loginError && (
-                    <div className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-800 dark:bg-red-950/40 dark:text-red-300">
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
-                      <p className="font-medium leading-relaxed">{loginError}</p>
+                <div className="mt-4 space-y-3 border-t border-stone-100 pt-4 dark:border-stone-800">
+                  {sessionExpiredMessage && (
+                    <div className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <p className="font-medium leading-relaxed">{sessionExpiredMessage}</p>
                     </div>
                   )}
 
-                  <button
-                    type="submit"
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#7F1D1D] text-xs font-semibold text-white hover:bg-[#68151B] active:scale-[0.98] transition-all cursor-pointer"
-                  >
-                    <LogIn className="h-4 w-4" />
-                    <span>Masuk & Buka Dashboard</span>
-                  </button>
-                </form>
+                  {serverStatus.online && !serverStatus.ready ? (
+                    <form onSubmit={handleInitialClaimSubmit} className="space-y-3">
+                      <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                        <p className="font-bold">Aktivasi Pertama Server CasaOS</p>
+                        <p className="mt-0.5 leading-relaxed opacity-90">
+                          Buat kata sandi awal untuk <strong>superuser</strong> (dan opsional{' '}
+                          <strong>multimedia</strong>) yang akan disimpan terenkripsi di{' '}
+                          <code>data/admin-users.json</code>.
+                        </p>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+                          Sandi Awal Super User (min. 6 karakter) *
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={claimPasscode}
+                          onChange={(e) => setClaimPasscode(e.target.value)}
+                          placeholder="Minimal 6 karakter"
+                          className="mt-1 h-11 w-full rounded-2xl bg-[#F4F6F9] px-4 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7F1D1D] dark:bg-[#161A22] dark:text-stone-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+                          Sandi Awal Tim Multimedia (opsional, min. 6 karakter)
+                        </label>
+                        <input
+                          type="password"
+                          value={claimMultiPasscode}
+                          onChange={(e) => setClaimMultiPasscode(e.target.value)}
+                          placeholder="Bisa diatur nanti oleh Super User"
+                          className="mt-1 h-11 w-full rounded-2xl bg-[#F4F6F9] px-4 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7F1D1D] dark:bg-[#161A22] dark:text-stone-100"
+                        />
+                      </div>
+                      {loginError && (
+                        <div className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-800 dark:bg-red-950/40 dark:text-red-300">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                          <p className="font-medium leading-relaxed">{loginError}</p>
+                        </div>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={claimLoading}
+                        className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#7F1D1D] text-xs font-semibold text-white hover:bg-[#68151B] disabled:opacity-50 cursor-pointer"
+                      >
+                        <ShieldCheck className="h-4 w-4" />
+                        <span>
+                          {claimLoading ? 'Mengaktivasi...' : 'Aktifkan Server & Masuk'}
+                        </span>
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleAdminLoginSubmit} className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                          Masuk Pengurus / Tim Multimedia
+                        </p>
+                        <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                          Verifikasi Server
+                        </span>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="settings-admin-username"
+                          className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300"
+                        >
+                          Username (superuser / admin1 / admin2 / multimedia)
+                        </label>
+                        <div className="relative mt-1">
+                          <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                          <input
+                            id="settings-admin-username"
+                            type="text"
+                            required
+                            autoComplete="username"
+                            value={username}
+                            onChange={(e) => {
+                              setUsername(e.target.value);
+                              if (loginError) setLoginError(null);
+                            }}
+                            placeholder="Masukkan username"
+                            className="h-11 w-full rounded-2xl bg-[#F4F6F9] pl-10 pr-4 text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7F1D1D] dark:bg-[#161A22] dark:text-stone-100 dark:focus:ring-amber-400"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="settings-admin-password"
+                          className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300"
+                        >
+                          Kata Sandi
+                        </label>
+                        <div className="relative mt-1">
+                          <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                          <input
+                            id="settings-admin-password"
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            autoComplete="current-password"
+                            value={password}
+                            onChange={(e) => {
+                              setPassword(e.target.value);
+                              if (loginError) setLoginError(null);
+                            }}
+                            placeholder="Masukkan kata sandi"
+                            className="h-11 w-full rounded-2xl bg-[#F4F6F9] pl-10 pr-11 text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7F1D1D] dark:bg-[#161A22] dark:text-stone-100 dark:focus:ring-amber-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-stone-400 hover:bg-stone-200/60 hover:text-stone-700 dark:hover:bg-stone-700 dark:hover:text-stone-200 cursor-pointer"
+                            aria-label={showPassword ? 'Sembunyikan Kata Sandi' : 'Tampilkan Kata Sandi'}
+                          >
+                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {loginError && (
+                        <div className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-800 dark:bg-red-950/40 dark:text-red-300">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                          <p className="font-medium leading-relaxed">{loginError}</p>
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={loginLoading}
+                        className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#7F1D1D] text-xs font-semibold text-white hover:bg-[#68151B] active:scale-[0.98] disabled:opacity-50 transition-all cursor-pointer"
+                      >
+                        <LogIn className="h-4 w-4" />
+                        <span>{loginLoading ? 'Memverifikasi ke Server...' : 'Masuk & Buka Dashboard'}</span>
+                      </button>
+                    </form>
+                  )}
+                </div>
               )}
 
               {/* Pengaturan Sandi Admin & Reset Data Lokal (Super User only) */}
@@ -446,7 +549,7 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   >
                     <span className="inline-flex items-center gap-2">
                       <KeyRound className="h-4 w-4 text-[#7F1D1D] dark:text-amber-400" />
-                      <span>Kelola Kata Sandi Admin 1 & Admin 2</span>
+                      <span>Kelola Kata Sandi Admin &amp; Multimedia (Server)</span>
                     </span>
                     <ChevronRight
                       className={`h-4 w-4 transition-transform ${
@@ -457,10 +560,25 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
                   {showAccountPasswords && (
                     <div className="space-y-2.5 rounded-xl bg-[#F4F6F9] p-3 dark:bg-[#161A22]">
-                      {(['admin1', 'admin2'] as const).map((uname) => {
-                        const val = uname === 'admin1' ? passAdmin1 : passAdmin2;
-                        const setVal = uname === 'admin1' ? setPassAdmin1 : setPassAdmin2;
-                        const label = uname === 'admin1' ? 'Admin 1 (Sekretaris)' : 'Admin 2 (Ibadah)';
+                      {(['admin1', 'admin2', 'multimedia'] as const).map((uname) => {
+                        const val =
+                          uname === 'admin1'
+                            ? passAdmin1
+                            : uname === 'admin2'
+                            ? passAdmin2
+                            : passMultimedia;
+                        const setVal =
+                          uname === 'admin1'
+                            ? setPassAdmin1
+                            : uname === 'admin2'
+                            ? setPassAdmin2
+                            : setPassMultimedia;
+                        const label =
+                          uname === 'admin1'
+                            ? 'Admin 1 (Sekretaris)'
+                            : uname === 'admin2'
+                            ? 'Admin 2 (Ibadah)'
+                            : 'Tim Multimedia (Galeri & Khotbah)';
                         return (
                           <div key={uname} className="space-y-1.5">
                             <p className="text-[11px] font-semibold text-stone-700 dark:text-stone-300">
@@ -471,12 +589,12 @@ const SettingsSheetContent: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                                 type="password"
                                 value={val}
                                 onChange={(e) => setVal(e.target.value)}
-                                placeholder={`Sandi baru ${uname}...`}
+                                placeholder={`Sandi baru ${uname} (min. 6)...`}
                                 className="h-9 flex-1 rounded-xl bg-white px-3 text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#7F1D1D] dark:bg-[#1E232D] dark:text-stone-100"
                               />
                               <button
                                 type="button"
-                                onClick={() => handleResetAdminPassword(uname, val)}
+                                onClick={() => void handleResetAdminPassword(uname, val)}
                                 className="rounded-xl bg-[#7F1D1D] px-3 text-xs font-semibold text-white hover:bg-[#68151B] cursor-pointer"
                               >
                                 Simpan

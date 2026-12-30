@@ -36,8 +36,12 @@ import {
   fetchServerPortalData,
   getServerBearerToken,
   loginServerAdmin,
+  logoutServerAdmin,
+  resetServerAdminUserPassword,
   saveServerPortalData,
   ServerAuthStatus,
+  subscribeServerUnauthorized,
+  verifyServerSession,
 } from '../services/localServerApi';
 
 const STORAGE_KEY = 'gpi_getsemani_portal_data_v1';
@@ -71,9 +75,12 @@ interface PortalContextValue {
   readingTextClass: string;
   currentUserRole: UserRole | null;
   currentUsername: string | null;
-  loginAdmin: (username: string, password: string) => { ok: boolean; message: string };
-  loginDemo: (username: 'superuser' | 'admin1' | 'admin2' | 'jemaat') => void;
+  loginAdmin: (username: string, password: string) => Promise<{ ok: boolean; message: string }>;
+  loginDemo: (username: 'jemaat') => void;
   logoutAdmin: () => void;
+  sessionExpiredMessage: string | null;
+  clearSessionExpired: () => void;
+  isVerifyingSession: boolean;
   menuOpen: boolean;
   focusAdminLogin: boolean;
   openMenuSheet: (focusLogin?: boolean) => void;
@@ -103,8 +110,15 @@ interface PortalContextValue {
   serverSaveState: 'idle' | 'saving' | 'saved' | 'local-only' | 'error';
   serverSaveError: string | null;
   lastSavedAt: string | null;
-  claimCasaOsStorage: (passcode: string) => Promise<{ ok: boolean; error?: string }>;
+  claimCasaOsStorage: (
+    passcode: string,
+    multimediaPasscode?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   unlockCasaOsStorage: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  resetServerUserPassword: (
+    username: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
   saveNowToCasaOs: () => Promise<{ ok: boolean; error?: string }>;
   refreshFromServer: () => Promise<void>;
 }
@@ -284,11 +298,19 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ready: false,
   });
   const [isServerAuthenticated, setIsServerAuthenticated] = useState(false);
+  const [isVerifyingSession, setIsVerifyingSession] = useState<boolean>(() =>
+    Boolean(getServerBearerToken())
+  );
+  const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(null);
   const [serverSaveState, setServerSaveState] = useState<
     'idle' | 'saving' | 'saved' | 'local-only' | 'error'
   >('idle');
   const [serverSaveError, setServerSaveError] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+
+  const clearSessionExpired = useCallback(() => {
+    setSessionExpiredMessage(null);
+  }, []);
 
   const dataRef = useRef<PortalDataState>(data);
   dataRef.current = data;
@@ -410,7 +432,24 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [mergeServerDataIntoState]);
 
-  // Hydrate portal data & storage status from CasaOS local server on mount
+  // Global 401 listener: force re-login when server rejects/expires session token
+  useEffect(() => {
+    return subscribeServerUnauthorized((message) => {
+      setIsServerAuthenticated(false);
+      setSessionExpiredMessage(message);
+      setCurrentUserRole(null);
+      setCurrentUsername(null);
+      try {
+        sessionStorage.removeItem(AUTH_SESSION_KEY);
+      } catch {
+        // ignore
+      }
+      setServerSaveError(message);
+      setServerSaveState('error');
+    });
+  }, []);
+
+  // Hydrate portal data, auth status & verify active admin token against CasaOS server on mount
   useEffect(() => {
     let active = true;
     (async () => {
@@ -422,6 +461,66 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setServerStatus(status);
       if (portalRes.exists && portalRes.data) {
         mergeServerDataIntoState(portalRes.data);
+      }
+
+      const token = getServerBearerToken();
+      let savedRole: UserRole | null = null;
+      try {
+        const raw = sessionStorage.getItem(AUTH_SESSION_KEY);
+        if (raw) {
+          savedRole = (JSON.parse(raw) as { role?: UserRole }).role || null;
+        }
+      } catch {
+        // ignore
+      }
+
+      if (token) {
+        setIsVerifyingSession(true);
+        const verified = await verifyServerSession();
+        if (!active) return;
+        setIsVerifyingSession(false);
+        if (verified.ok && verified.user) {
+          setIsServerAuthenticated(true);
+          setSessionExpiredMessage(null);
+          setCurrentUserRole(verified.user.role);
+          setCurrentUsername(verified.user.username);
+          try {
+            sessionStorage.setItem(
+              AUTH_SESSION_KEY,
+              JSON.stringify({ role: verified.user.role, username: verified.user.username })
+            );
+          } catch {
+            // ignore
+          }
+        } else if (verified.status === 401) {
+          setIsServerAuthenticated(false);
+          setCurrentUserRole(null);
+          setCurrentUsername(null);
+          try {
+            sessionStorage.removeItem(AUTH_SESSION_KEY);
+          } catch {
+            // ignore
+          }
+          setSessionExpiredMessage(
+            verified.error || 'Sesi admin berakhir. Silakan login ulang.'
+          );
+        }
+      } else if (savedRole && savedRole !== 'jemaat') {
+        // Never allow stale sessionStorage admin state without a valid server token
+        setIsVerifyingSession(false);
+        setIsServerAuthenticated(false);
+        setCurrentUserRole(null);
+        setCurrentUsername(null);
+        try {
+          sessionStorage.removeItem(AUTH_SESSION_KEY);
+        } catch {
+          // ignore
+        }
+        setSessionExpiredMessage(
+          'Sesi admin sebelumnya tidak lagi aktif. Silakan login ulang melalui server.'
+        );
+      } else {
+        setIsVerifyingSession(false);
       }
     })();
     return () => {
@@ -602,98 +701,97 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : 'text-[23px] leading-[1.85]';
 
   const loginAdmin = useCallback(
-    (username: string, password: string) => {
+    async (username: string, password: string): Promise<{ ok: boolean; message: string }> => {
       const normalized = username.trim().toLowerCase();
       const trimmedPass = password.trim();
       if (!normalized || !trimmedPass) {
-        return { ok: false, message: 'Harap masukkan nama pengguna dan kata sandi.' };
+        return { ok: false, message: 'Harap masukkan username dan kata sandi.' };
       }
-      const account = data.adminAccounts.find(
-        (acc) => acc.username.toLowerCase() === normalized
-      );
-      if (!account) {
-        return { ok: false, message: 'Nama pengguna tidak terdaftar dalam sistem.' };
+
+      // Allow non-admin congregation view if someone explicitly types username "jemaat"
+      if (normalized === 'jemaat') {
+        setCurrentUserRole('jemaat');
+        setCurrentUsername('jemaat');
+        setSessionExpiredMessage(null);
+        sessionStorage.setItem(
+          AUTH_SESSION_KEY,
+          JSON.stringify({ role: 'jemaat', username: 'jemaat' })
+        );
+        setRoute('beranda');
+        return { ok: true, message: 'Selamat datang, Warga Jemaat.' };
       }
-      const defaultPassMap: Record<string, string> = {
-        superuser: 'superuser123',
-        admin1: 'admin123',
-        admin2: 'admin234',
-        jemaat: 'jemaat123',
-      };
-      const expectedDefaultPass = defaultPassMap[account.username.toLowerCase()];
-      const isPasswordMatch =
-        account.password === trimmedPass ||
-        (expectedDefaultPass && trimmedPass === expectedDefaultPass) ||
-        (account.username === 'jemaat' && (trimmedPass === 'getsemani' || trimmedPass === 'jemaat123'));
-      if (!isPasswordMatch) {
-        return { ok: false, message: 'Kata sandi tidak sesuai. Silakan coba lagi.' };
+
+      // Strictly verify admin/multimedia credentials against backend /api/admin/auth
+      const res = await loginServerAdmin(normalized, trimmedPass);
+      if (!res.ok || !res.user) {
+        return {
+          ok: false,
+          message: res.error || 'Username atau kata sandi server tidak sesuai.',
+        };
       }
-      setCurrentUserRole(account.role);
-      setCurrentUsername(account.username);
+
+      setSessionExpiredMessage(null);
+      setIsServerAuthenticated(true);
+      setServerSaveError(null);
+      setCurrentUserRole(res.user.role);
+      setCurrentUsername(res.user.username);
       sessionStorage.setItem(
         AUTH_SESSION_KEY,
-        JSON.stringify({ role: account.role, username: account.username })
+        JSON.stringify({ role: res.user.role, username: res.user.username })
       );
-      logActivity({
-        category: 'Autentikasi',
-        action: 'Login Berhasil',
-        detail: `${account.displayName} (${account.username}) berhasil masuk ke sistem portal.`,
-        actorOverride: account.username,
-        roleOverride: account.role,
-      });
-      setRoute(account.role === 'jemaat' ? 'beranda' : 'dashboard');
-      if (account.role !== 'jemaat') {
-        loginServerAdmin(account.username, trimmedPass).then(async (res) => {
-          if (res.ok) {
-            setIsServerAuthenticated(true);
-            setServerSaveError(null);
-            if (hasLocalUnsavedEditsRef.current) {
-              await flushServerSave(dataRef.current);
-            } else {
-              setServerSaveState('saved');
-            }
-          }
+
+      if (res.user.role !== 'multimedia') {
+        if (hasLocalUnsavedEditsRef.current) {
+          await flushServerSave(dataRef.current);
+        } else {
+          setServerSaveState('saved');
+        }
+        logActivity({
+          category: 'Autentikasi',
+          action: 'Login Server Berhasil',
+          detail: `${res.user.displayName} (${res.user.username}) masuk melalui autentikasi server.`,
+          actorOverride: res.user.username,
+          roleOverride: res.user.role,
         });
       }
-      return { ok: true, message: `Selamat datang, ${account.displayName}.` };
+
+      setRoute('dashboard');
+      return { ok: true, message: `Selamat datang, ${res.user.displayName}.` };
     },
-    [data.adminAccounts, flushServerSave, logActivity, setRoute]
+    [flushServerSave, logActivity, setRoute]
   );
 
   const loginDemo = useCallback(
-    (username: 'superuser' | 'admin1' | 'admin2' | 'jemaat') => {
-      const account = data.adminAccounts.find((a) => a.username === username);
-      if (!account) return;
-      setCurrentUserRole(account.role);
-      setCurrentUsername(account.username);
+    (username: 'jemaat') => {
+      if (username !== 'jemaat') return;
+      setCurrentUserRole('jemaat');
+      setCurrentUsername('jemaat');
+      setSessionExpiredMessage(null);
       sessionStorage.setItem(
         AUTH_SESSION_KEY,
-        JSON.stringify({ role: account.role, username: account.username })
+        JSON.stringify({ role: 'jemaat', username: 'jemaat' })
       );
-      logActivity({
-        category: 'Autentikasi',
-        action: 'Login Cepat',
-        detail: `${account.displayName} (${account.username}) masuk ke sistem portal.`,
-        actorOverride: account.username,
-        roleOverride: account.role,
-      });
-      setRoute(account.role === 'jemaat' ? 'beranda' : 'dashboard');
+      setRoute('beranda');
     },
-    [data.adminAccounts, logActivity, setRoute]
+    [setRoute]
   );
 
   const logoutAdmin = useCallback(() => {
     const prevUser = currentUsername || 'Pengguna';
     const prevRole = currentUserRole;
-    logActivity({
-      category: 'Autentikasi',
-      action: 'Logout',
-      detail: `Pengguna ${prevUser} keluar dari sesi admin.`,
-      actorOverride: prevUser,
-      roleOverride: prevRole || 'jemaat',
-    });
+    if (prevRole && prevRole !== 'jemaat' && prevRole !== 'multimedia') {
+      logActivity({
+        category: 'Autentikasi',
+        action: 'Logout',
+        detail: `Pengguna ${prevUser} keluar dari sesi admin.`,
+        actorOverride: prevUser,
+        roleOverride: prevRole,
+      });
+    }
+    void logoutServerAdmin();
     clearServerBearerToken();
     setIsServerAuthenticated(false);
+    setSessionExpiredMessage(null);
     setCurrentUserRole(null);
     setCurrentUsername(null);
     sessionStorage.removeItem(AUTH_SESSION_KEY);
@@ -1084,38 +1182,67 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [persistData]
   );
 
-  const claimCasaOsStorage = useCallback(async (passcode: string) => {
-    const res = await claimServerAdminPasscode(passcode);
-    if (res.ok) {
-      setIsServerAuthenticated(true);
-      const status = await fetchServerAuthStatus();
-      setServerStatus(status);
-      await flushServerSave(dataRef.current);
-      setWorkspaceNotice('Penyimpanan server CasaOS berhasil diaktivasi dan database disimpan.');
-    }
-    return res;
-  }, [flushServerSave]);
+  const claimCasaOsStorage = useCallback(
+    async (passcode: string, multimediaPasscode?: string) => {
+      const res = await claimServerAdminPasscode(passcode, multimediaPasscode);
+      if (res.ok && res.user) {
+        setIsServerAuthenticated(true);
+        setSessionExpiredMessage(null);
+        setCurrentUserRole(res.user.role);
+        setCurrentUsername(res.user.username);
+        sessionStorage.setItem(
+          AUTH_SESSION_KEY,
+          JSON.stringify({ role: res.user.role, username: res.user.username })
+        );
+        const status = await fetchServerAuthStatus();
+        setServerStatus(status);
+        await flushServerSave(dataRef.current);
+        setWorkspaceNotice(
+          'Akun server CasaOS berhasil diaktivasi dan database disimpan.'
+        );
+        setRoute('dashboard');
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [flushServerSave, setRoute]
+  );
 
   const unlockCasaOsStorage = useCallback(
     async (password: string) => {
       const res = await loginServerAdmin(currentUsername || 'superuser', password);
       if (res.ok) {
         setIsServerAuthenticated(true);
-        if (hasLocalUnsavedEditsRef.current) {
+        setSessionExpiredMessage(null);
+        if (hasLocalUnsavedEditsRef.current && res.user?.role !== 'multimedia') {
           await flushServerSave(dataRef.current);
         } else {
           const portalRes = await fetchServerPortalData();
-          if (!portalRes.exists) {
+          if (!portalRes.exists && res.user?.role !== 'multimedia') {
             await flushServerSave(dataRef.current);
           } else {
             setServerSaveState('saved');
           }
         }
-        setWorkspaceNotice('Sesi penyimpanan server CasaOS berhasil dibuka & data tersimpan.');
+        setWorkspaceNotice('Sesi penyimpanan server CasaOS berhasil dibuka & terverifikasi.');
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [currentUsername, flushServerSave]
+  );
+
+  const resetServerUserPassword = useCallback(
+    async (username: string, newPassword: string) => {
+      const res = await resetServerAdminUserPassword(username, newPassword);
+      if (res.ok) {
+        logActivity({
+          category: 'Akun',
+          action: 'Reset Sandi Akun Server',
+          detail: `Kata sandi akun "${username}" diperbarui di data/admin-users.json.`,
+        });
       }
       return res;
     },
-    [currentUsername, flushServerSave]
+    [logActivity]
   );
 
   const saveNowToCasaOs = useCallback(async () => {
@@ -1158,6 +1285,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         loginAdmin,
         loginDemo,
         logoutAdmin,
+        sessionExpiredMessage,
+        clearSessionExpired,
+        isVerifyingSession,
         menuOpen,
         focusAdminLogin,
         openMenuSheet,
@@ -1183,6 +1313,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         lastSavedAt,
         claimCasaOsStorage,
         unlockCasaOsStorage,
+        resetServerUserPassword,
         saveNowToCasaOs,
         refreshFromServer,
       }}

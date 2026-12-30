@@ -7,6 +7,7 @@ import {
   Church,
   Download,
   FileText,
+  Headphones,
   HeartHandshake,
   Info,
   Layers,
@@ -56,6 +57,12 @@ const MENU_ITEMS: {
     title: 'Warta',
     icon: FileText,
     accentClass: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
+  },
+  {
+    id: 'khotbah',
+    title: 'Khotbah & Renungan',
+    icon: Headphones,
+    accentClass: 'bg-red-500/12 text-[#7F1D1D] dark:bg-amber-400/15 dark:text-amber-300',
   },
   {
     id: 'kotak-doa',

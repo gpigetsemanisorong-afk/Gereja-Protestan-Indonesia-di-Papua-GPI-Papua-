@@ -5,6 +5,25 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import {
+  canAccessArea,
+  createAuthManager,
+  extractTokenFromRequest,
+  type ProtectedArea,
+  type TokenPayload,
+} from './server/authService.ts';
+import { createMediaManager } from './server/mediaService.ts';
+import {
+  atomicWriteFileSync,
+  AUDIO_MIME_BY_EXT,
+  buildSafeStoredFileName,
+  GALLERY_MEDIA_MIME_BY_EXT,
+  isRealPathInsideBase,
+  MAX_AUDIO_BYTES,
+  MAX_GALLERY_MEDIA_BYTES,
+  readJsonFileSafe,
+  resolveInsideBase,
+} from './server/storageUtils.ts';
 
 dotenv.config();
 
@@ -13,12 +32,12 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 const PORTAL_FILE = path.resolve(DATA_DIR, 'portal-data.json');
-const AUTH_FILE = path.resolve(DATA_DIR, 'admin-auth.json');
 const DIST_DIR = path.resolve(process.cwd(), 'dist');
 
 // Signing secret from environment or ephemeral 256-bit runtime secret
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const CLEANUP_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 const ALLOWED_UPLOAD_MIME: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -30,19 +49,6 @@ const ALLOWED_UPLOAD_MIME: Record<string, string> = {
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB
 
-type AdminRole = 'superuser' | 'admin1' | 'admin2';
-
-interface TokenPayload {
-  username: string;
-  role: AdminRole;
-  exp: number;
-}
-
-interface StoredAuthRecord {
-  passcodeHash: string;
-  claimedAt: string;
-}
-
 interface AuthedRequest extends Request {
   adminUser?: TokenPayload;
 }
@@ -52,115 +58,12 @@ function ensureStorageDirs(): void {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
-function atomicWriteFileSync(targetPath: string, content: string | Buffer): void {
-  const dir = path.dirname(targetPath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, content);
-  fs.renameSync(tmpPath, targetPath);
-}
-
-function hashPasscode(passcode: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-function verifyPasscodeHash(passcode: string, stored: string): boolean {
-  const parts = stored.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  if (!salt || !expectedHex) return false;
-  const actualBuf = crypto.scryptSync(passcode, salt, 64);
-  const expectedBuf = Buffer.from(expectedHex, 'hex');
-  if (actualBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(actualBuf, expectedBuf);
-}
-
-function constantTimeStringEqual(a: string, b: string): boolean {
-  const aHash = crypto.createHash('sha256').update(a).digest();
-  const bHash = crypto.createHash('sha256').update(b).digest();
-  return crypto.timingSafeEqual(aHash, bHash);
-}
-
-function readAuthRecord(): StoredAuthRecord | null {
-  try {
-    if (!fs.existsSync(AUTH_FILE)) return null;
-    const raw = fs.readFileSync(AUTH_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoredAuthRecord>;
-    if (typeof parsed.passcodeHash === 'string' && parsed.passcodeHash.includes(':')) {
-      return {
-        passcodeHash: parsed.passcodeHash,
-        claimedAt: typeof parsed.claimedAt === 'string' ? parsed.claimedAt : new Date().toISOString(),
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function createSessionToken(payload: Omit<TokenPayload, 'exp'>): string {
-  const fullPayload: TokenPayload = {
-    ...payload,
-    exp: Date.now() + TOKEN_TTL_MS,
-  };
-  const body = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
-  return `${body}.${sig}`;
-}
-
-function verifySessionToken(token: string): TokenPayload | null {
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [body, sig] = parts;
-  if (!body || !sig) return null;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
-  if (!constantTimeStringEqual(sig, expectedSig)) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<TokenPayload>;
-    if (
-      typeof parsed.username === 'string' &&
-      (parsed.role === 'superuser' || parsed.role === 'admin1' || parsed.role === 'admin2') &&
-      typeof parsed.exp === 'number' &&
-      parsed.exp > Date.now()
-    ) {
-      return parsed as TokenPayload;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const authHeader = String(req.headers.authorization || '');
-  if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ ok: false, error: 'Autentikasi server diperlukan (Bearer token).' });
-    return;
-  }
-  const token = authHeader.slice(7).trim();
-  const payload = verifySessionToken(token);
-  if (!payload) {
-    res.status(401).json({ ok: false, error: 'Sesi server tidak valid atau telah berakhir.' });
-    return;
-  }
-  req.adminUser = payload;
-  next();
-}
-
 function readPortalFile(): Record<string, unknown> | null {
-  try {
-    if (!fs.existsSync(PORTAL_FILE)) return null;
-    const raw = fs.readFileSync(PORTAL_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return null;
-  } catch {
-    return null;
+  const parsed = readJsonFileSafe<unknown>(PORTAL_FILE, null);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return parsed as Record<string, unknown>;
   }
+  return null;
 }
 
 function sanitizePortalForPublicRead(portal: Record<string, unknown>): Record<string, unknown> {
@@ -199,115 +102,346 @@ function mergePortalSafely(
   return next;
 }
 
-function parseRole(username: string): AdminRole {
-  const normalized = username.trim().toLowerCase();
-  if (normalized === 'admin1') return 'admin1';
-  if (normalized === 'admin2') return 'admin2';
-  return 'superuser';
+function safeDecodeHeader(value: unknown): string {
+  const raw = typeof value === 'string' ? value : Array.isArray(value) ? String(value[0] || '') : '';
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Streams a raw binary request body directly to disk while enforcing a strict byte limit.
+ * Cleans up partial temp files on abort, error, or oversized payload.
+ */
+function streamBodyToFile(
+  req: Request,
+  targetPath: string,
+  maxBytes: number
+): Promise<{ sizeBytes: number }> {
+  return new Promise((resolve, reject) => {
+    const dir = path.dirname(targetPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(2).toString('hex')}.part`;
+    const ws = fs.createWriteStream(tmpPath);
+
+    let received = 0;
+    let settled = false;
+
+    const cleanupTmp = () => {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
+    };
+
+    const fail = (err: Error & { status?: number }) => {
+      if (settled) return;
+      settled = true;
+      ws.destroy();
+      cleanupTmp();
+      reject(err);
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      received += chunk.length;
+      if (received > maxBytes) {
+        const err = new Error(
+          `Ukuran berkas melebihi batas maksimal ${Math.round(maxBytes / (1024 * 1024))} MB.`
+        ) as Error & { status?: number };
+        err.status = 413;
+        fail(err);
+        req.resume();
+        return;
+      }
+      if (!ws.write(chunk)) {
+        req.pause();
+        ws.once('drain', () => {
+          if (!settled) req.resume();
+        });
+      }
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      if (received === 0) {
+        const err = new Error('Berkas kosong atau gagal diterima server.') as Error & {
+          status?: number;
+        };
+        err.status = 400;
+        fail(err);
+        return;
+      }
+      ws.end(() => {
+        if (settled) return;
+        try {
+          fs.renameSync(tmpPath, targetPath);
+          settled = true;
+          resolve({ sizeBytes: received });
+        } catch (renameErr) {
+          fail(renameErr as Error);
+        }
+      });
+    });
+
+    req.on('aborted', () => {
+      const err = new Error('Unggahan dibatalkan sebelum selesai.') as Error & { status?: number };
+      err.status = 499;
+      fail(err);
+    });
+
+    req.on('error', (err) => fail(err as Error));
+    ws.on('error', (err) => fail(err as Error));
+  });
+}
+
+function sendSafeMediaFile(req: Request, res: Response, filePath: string, mimeType: string): void {
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ ok: false, error: 'Berkas media tidak ditemukan.' });
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Type', mimeType);
+
+  const rangeHeader = req.headers.range;
+  if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match) {
+      res.status(416).setHeader('Content-Range', `bytes */${stat.size}`).end();
+      return;
+    }
+    const startStr = match[1];
+    const endStr = match[2];
+    let start = startStr ? Number.parseInt(startStr, 10) : 0;
+    let end = endStr ? Number.parseInt(endStr, 10) : stat.size - 1;
+    if (!startStr && endStr) {
+      const suffixLength = Number.parseInt(endStr, 10);
+      start = Math.max(0, stat.size - suffixLength);
+      end = stat.size - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= stat.size || end < start) {
+      res.status(416).setHeader('Content-Range', `bytes */${stat.size}`).end();
+      return;
+    }
+    end = Math.min(end, stat.size - 1);
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(stat.size));
+  fs.createReadStream(filePath).pipe(res);
 }
 
 async function startServer() {
   ensureStorageDirs();
 
+  const auth = createAuthManager({
+    dataDir: DATA_DIR,
+    sessionSecret: SESSION_SECRET,
+    tokenTtlMs: TOKEN_TTL_MS,
+  });
+
+  const media = createMediaManager(DATA_DIR);
+  media.ensureMediaDirs();
+
+  // Run automatic 180-day cleanup on startup (ONLY scans `semua foto`, never `upload`)
+  try {
+    const startupCleanup = media.runGalleryRetentionCleanup({ trigger: 'auto' });
+    if (startupCleanup.deletedCount > 0) {
+      console.log(
+        `[GPI Getsemani] Pembersihan otomatis awal: ${startupCleanup.deletedCount} berkas sementara (>180 hari) dihapus.`
+      );
+    }
+  } catch (err) {
+    console.warn('[GPI Getsemani] Peringatan pembersihan awal galeri:', err);
+  }
+
+  const cleanupTimer = setInterval(() => {
+    try {
+      media.runGalleryRetentionCleanup({ trigger: 'auto' });
+    } catch (err) {
+      console.warn('[GPI Getsemani] Gagal menjalankan pembersihan berkala galeri:', err);
+    }
+  }, CLEANUP_INTERVAL_MS);
+  if (typeof cleanupTimer.unref === 'function') {
+    cleanupTimer.unref();
+  }
+
+  function requireAuthArea(area: ProtectedArea) {
+    return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+      const token = extractTokenFromRequest(req);
+      if (!token) {
+        res.status(401).json({
+          ok: false,
+          code: 'UNAUTHORIZED',
+          error: 'Sesi admin tidak ditemukan. Silakan login ulang.',
+        });
+        return;
+      }
+      const payload = auth.verifyToken(token);
+      if (!payload) {
+        res.status(401).json({
+          ok: false,
+          code: 'SESSION_EXPIRED',
+          error: 'Sesi admin tidak valid atau telah berakhir. Silakan login ulang.',
+        });
+        return;
+      }
+      if (!canAccessArea(payload.role, area)) {
+        res.status(403).json({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Akun Anda tidak memiliki hak akses ke fitur ini.',
+        });
+        return;
+      }
+      req.adminUser = payload;
+      next();
+    };
+  }
+
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '12mb' }));
+
+  // Prevent browser/proxy caching for admin API routes
+  app.use('/api/admin', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       mode: 'casaos-local',
       storageInitialized: fs.existsSync(PORTAL_FILE),
+      authReady: auth.getStatus().ready,
     });
   });
 
-  app.get('/api/auth/status', (_req, res) => {
-    const envPasscode = String(process.env.ADMIN_PASSCODE || '').trim();
-    const record = readAuthRecord();
+  // ================= AUTHENTICATION & ADMIN USERS =================
+
+  const handleAuthStatus = (_req: Request, res: Response) => {
+    const status = auth.getStatus();
     res.json({
       ok: true,
-      envConfigured: envPasscode.length > 0,
-      claimed: Boolean(record),
-      ready: envPasscode.length > 0 || Boolean(record),
+      ...status,
     });
-  });
+  };
+  app.get('/api/admin/auth/status', handleAuthStatus);
+  app.get('/api/auth/status', handleAuthStatus);
 
-  app.post('/api/auth/claim', (req, res) => {
-    const envPasscode = String(process.env.ADMIN_PASSCODE || '').trim();
-    if (envPasscode.length > 0) {
-      res.status(409).json({
-        ok: false,
-        error: 'Sandi server sudah dikonfigurasi melalui environment variable ADMIN_PASSCODE.',
-      });
+  const handleAuthClaim = (req: Request, res: Response) => {
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const multimediaPasscode =
+      typeof req.body?.multimediaPasscode === 'string' ? req.body.multimediaPasscode : undefined;
+    const result = auth.claimInitialPasscode(passcode, multimediaPasscode);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
       return;
     }
-    if (readAuthRecord()) {
-      res.status(409).json({
-        ok: false,
-        error: 'Sandi server CasaOS sudah pernah diaktivasi sebelumnya.',
-      });
-      return;
-    }
-
-    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
-    if (passcode.length < 6 || passcode.length > 128) {
-      res.status(400).json({
-        ok: false,
-        error: 'Sandi aktivasi server minimal 6 karakter dan maksimal 128 karakter.',
-      });
-      return;
-    }
-
-    const record: StoredAuthRecord = {
-      passcodeHash: hashPasscode(passcode),
-      claimedAt: new Date().toISOString(),
-    };
-    atomicWriteFileSync(AUTH_FILE, JSON.stringify(record, null, 2));
-
-    const token = createSessionToken({ username: 'superuser', role: 'superuser' });
     res.json({
       ok: true,
-      token,
-      username: 'superuser',
-      role: 'superuser',
+      token: result.token,
+      username: result.user.username,
+      role: result.user.role,
+      user: result.user,
     });
-  });
+  };
+  app.post('/api/admin/auth/claim', handleAuthClaim);
+  app.post('/api/auth/claim', handleAuthClaim);
 
-  app.post('/api/auth/login', (req, res) => {
-    const usernameRaw = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : 'superuser';
-    const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
-
-    if (!password) {
-      res.status(400).json({ ok: false, error: 'Kata sandi wajib diisi.' });
+  const handleAuthLogin = (req: Request, res: Response) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const result = auth.authenticate(username, password);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
       return;
     }
+    res.json({
+      ok: true,
+      token: result.token,
+      username: result.user.username,
+      role: result.user.role,
+      user: result.user,
+    });
+  };
+  app.post('/api/admin/auth', handleAuthLogin);
+  app.post('/api/auth/login', handleAuthLogin);
 
-    const envPasscode = String(process.env.ADMIN_PASSCODE || '').trim();
-    const record = readAuthRecord();
-
-    let authenticated = false;
-    if (envPasscode.length > 0) {
-      authenticated = constantTimeStringEqual(password, envPasscode);
-    } else if (record) {
-      authenticated = verifyPasscodeHash(password, record.passcodeHash);
-    } else {
-      res.status(403).json({
+  app.get('/api/admin/auth', (req: Request, res: Response) => {
+    const token = extractTokenFromRequest(req);
+    if (!token) {
+      res.status(401).json({
         ok: false,
-        error: 'Penyimpanan server CasaOS belum diaktivasi. Silakan buat sandi aktivasi terlebih dahulu.',
+        code: 'UNAUTHORIZED',
+        error: 'Token sesi belum tersedia. Silakan login ulang.',
       });
       return;
     }
-
-    if (!authenticated) {
-      res.status(401).json({ ok: false, error: 'Sandi server tidak sesuai.' });
+    const payload = auth.verifyToken(token);
+    if (!payload) {
+      res.status(401).json({
+        ok: false,
+        code: 'SESSION_EXPIRED',
+        error: 'Sesi admin telah berakhir atau tidak valid. Silakan login ulang.',
+      });
       return;
     }
-
-    const role = parseRole(usernameRaw);
-    const username = role;
-    const token = createSessionToken({ username, role });
-    res.json({ ok: true, token, username, role });
+    res.json({
+      ok: true,
+      user: {
+        username: payload.username,
+        role: payload.role,
+        displayName: payload.displayName,
+        title: payload.title,
+      },
+      exp: payload.exp,
+    });
   });
+
+  app.post('/api/admin/auth/logout', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/users', requireAuthArea('users'), (_req: AuthedRequest, res: Response) => {
+    res.json({
+      ok: true,
+      users: auth.listPublicUsers(),
+    });
+  });
+
+  app.post(
+    '/api/admin/users/reset-password',
+    requireAuthArea('users'),
+    (req: AuthedRequest, res: Response) => {
+      const username = typeof req.body?.username === 'string' ? req.body.username : '';
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+      const result = auth.resetUserPassword(username, newPassword);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        user: result.user,
+        message: `Kata sandi akun "${result.user.username}" berhasil diperbarui di server CasaOS.`,
+      });
+    }
+  );
+
+  // ================= PORTAL DATA & LEGACY UPLOADS =================
 
   app.get('/api/portal', (_req, res) => {
     const existing = readPortalFile();
@@ -321,7 +455,7 @@ async function startServer() {
     });
   });
 
-  app.put('/api/portal', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.put('/api/portal', requireAuthArea('portal'), (req: AuthedRequest, res: Response) => {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       res.status(400).json({ ok: false, error: 'Format payload data portal tidak valid.' });
@@ -402,7 +536,9 @@ async function startServer() {
       typeof req.body?.detail === 'string' ? req.body.detail.trim().slice(0, 1500) : '';
 
     if (!allowedTypes.has(type) || !requesterName || detail.length < 5) {
-      res.status(400).json({ ok: false, error: 'Data pengajuan layanan tidak lengkap atau tidak valid.' });
+      res
+        .status(400)
+        .json({ ok: false, error: 'Data pengajuan layanan tidak lengkap atau tidak valid.' });
       return;
     }
 
@@ -426,8 +562,9 @@ async function startServer() {
     res.status(201).json({ ok: true, request: entry });
   });
 
-  app.post('/api/upload', requireAdmin, (req: AuthedRequest, res: Response) => {
-    const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : '';
+  app.post('/api/upload', requireAuthArea('uploads'), (req: AuthedRequest, res: Response) => {
+    const mimeType =
+      typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : '';
     const base64Raw = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
 
     const ext = ALLOWED_UPLOAD_MIME[mimeType];
@@ -455,8 +592,8 @@ async function startServer() {
     }
 
     const safeName = `media-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-    const targetPath = path.resolve(UPLOADS_DIR, safeName);
-    if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+    const targetPath = resolveInsideBase(UPLOADS_DIR, safeName);
+    if (!targetPath) {
       res.status(400).json({ ok: false, error: 'Nama berkas tidak valid.' });
       return;
     }
@@ -470,7 +607,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/uploads', requireAdmin, (_req: AuthedRequest, res: Response) => {
+  app.get('/api/uploads', requireAuthArea('uploads'), (_req: AuthedRequest, res: Response) => {
     ensureStorageDirs();
     const files = fs
       .readdirSync(UPLOADS_DIR, { withFileTypes: true })
@@ -496,17 +633,368 @@ async function startServer() {
       res.status(400).send('Invalid filename');
       return;
     }
-    const targetPath = path.resolve(UPLOADS_DIR, rawName);
-    if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+    const targetPath = resolveInsideBase(UPLOADS_DIR, rawName);
+    if (!targetPath) {
       res.status(403).send('Forbidden');
       return;
     }
-    if (!fs.existsSync(targetPath)) {
+    if (!fs.existsSync(targetPath) || !isRealPathInsideBase(UPLOADS_DIR, targetPath)) {
       res.status(404).send('Not found');
       return;
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.sendFile(targetPath);
+  });
+
+  // ================= KHOTBAH & RENUNGAN (AUDIO CASAOS) =================
+
+  app.get('/api/media/sermons', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, sermons: media.readSermons() });
+  });
+
+  app.get('/api/media/audio/:filename', (req, res) => {
+    const rawFileName = safeDecodeHeader(req.params.filename);
+    const resolved = media.resolveAudioFilePath(rawFileName);
+    if (!resolved) {
+      res.status(400).json({ ok: false, error: 'Nama berkas audio tidak valid.' });
+      return;
+    }
+    const ext = path.extname(rawFileName).toLowerCase();
+    const mimeType = AUDIO_MIME_BY_EXT[ext] || 'audio/mpeg';
+    sendSafeMediaFile(req, res, resolved, mimeType);
+  });
+
+  app.get('/api/admin/sermons', requireAuthArea('sermons'), (_req: AuthedRequest, res: Response) => {
+    res.json({ ok: true, sermons: media.readSermons() });
+  });
+
+  app.post(
+    '/api/admin/audio/upload',
+    requireAuthArea('sermons'),
+    async (req: AuthedRequest, res: Response) => {
+      const originalName = safeDecodeHeader(req.headers['x-file-name']) || 'audio.mp3';
+      const safe = buildSafeStoredFileName(originalName, AUDIO_MIME_BY_EXT, 'audio');
+      if (!safe) {
+        res.status(400).json({
+          ok: false,
+          error: 'Format audio tidak didukung. Gunakan .mp3, .m4a, .aac, .ogg, atau .wav.',
+        });
+        req.resume();
+        return;
+      }
+
+      const targetPath = resolveInsideBase(media.audioDir, safe.fileName);
+      if (!targetPath) {
+        res.status(400).json({ ok: false, error: 'Lokasi penyimpanan berkas tidak valid.' });
+        req.resume();
+        return;
+      }
+
+      try {
+        const { sizeBytes } = await streamBodyToFile(req, targetPath, MAX_AUDIO_BYTES);
+        res.status(201).json({
+          ok: true,
+          fileName: safe.fileName,
+          originalName: originalName.slice(0, 180),
+          mimeType: safe.mimeType,
+          sizeBytes,
+          audioUrl: `/api/media/audio/${encodeURIComponent(safe.fileName)}`,
+        });
+      } catch (err) {
+        const typed = err as Error & { status?: number };
+        res.status(typed.status || 500).json({
+          ok: false,
+          error: typed.message || 'Gagal mengunggah berkas audio ke server.',
+        });
+      }
+    }
+  );
+
+  app.post('/api/admin/sermons', requireAuthArea('sermons'), (req: AuthedRequest, res: Response) => {
+    const result = media.createSermon({
+      title: req.body?.title,
+      category: req.body?.category,
+      preacher: req.body?.preacher,
+      scripture: req.body?.scripture,
+      date: req.body?.date,
+      summary: req.body?.summary,
+      keyPoints: req.body?.keyPoints,
+      fileName: req.body?.fileName,
+      originalName: req.body?.originalName,
+      uploadedBy: req.adminUser?.username || 'multimedia',
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, sermon: result.sermon });
+  });
+
+  app.delete(
+    '/api/admin/sermons/:id',
+    requireAuthArea('sermons'),
+    (req: AuthedRequest, res: Response) => {
+      const result = media.deleteSermon(String(req.params.id || ''));
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  // ================= GALERI (KURASI FOLDER CASAOS) =================
+
+  app.get('/api/media/gallery', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    // Public gallery strictly exposes `upload/` (permanent) and YouTube videos only.
+    const albums = media.listAlbums({ includeTemp: false });
+    res.json({ ok: true, albums });
+  });
+
+  app.get('/api/media/gallery/:album/:bucket/:filename', (req, res) => {
+    const albumFolder = safeDecodeHeader(req.params.album);
+    const bucket = safeDecodeHeader(req.params.bucket);
+    const fileName = safeDecodeHeader(req.params.filename);
+
+    const resolved = media.resolveGalleryFilePath(albumFolder, bucket, fileName);
+    if (!resolved) {
+      res.status(400).json({ ok: false, error: 'Parameter berkas galeri tidak valid.' });
+      return;
+    }
+
+    // Protect `semua foto` (temp) archive behind valid admin/multimedia token
+    if (resolved.isTemp) {
+      const token = extractTokenFromRequest(req);
+      const payload = token ? auth.verifyToken(token) : null;
+      if (!payload) {
+        res.status(401).json({
+          ok: false,
+          code: 'UNAUTHORIZED',
+          error: 'Arsip sementara hanya dapat diakses oleh Admin/Tim Multimedia.',
+        });
+        return;
+      }
+      if (!canAccessArea(payload.role, 'gallery')) {
+        res.status(403).json({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Akses ke arsip sementara ditolak.',
+        });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+    }
+
+    sendSafeMediaFile(req, res, resolved.filePath, resolved.mimeType);
+  });
+
+  app.get('/api/admin/gallery', requireAuthArea('gallery'), (_req: AuthedRequest, res: Response) => {
+    res.json({ ok: true, albums: media.listAlbums({ includeTemp: true }) });
+  });
+
+  app.post(
+    '/api/admin/gallery/albums',
+    requireAuthArea('gallery'),
+    (req: AuthedRequest, res: Response) => {
+      const result = media.createAlbum({
+        title: req.body?.title,
+        category: req.body?.category,
+        date: req.body?.date,
+        description: req.body?.description,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.status(201).json({ ok: true, album: result.album });
+    }
+  );
+
+  app.delete(
+    '/api/admin/gallery/albums/:id',
+    requireAuthArea('gallery'),
+    (req: AuthedRequest, res: Response) => {
+      const result = media.deleteAlbum(String(req.params.id || ''));
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
+    '/api/admin/gallery/albums/:id/upload',
+    requireAuthArea('gallery'),
+    async (req: AuthedRequest, res: Response) => {
+      const album = media.findAlbumById(String(req.params.id || ''));
+      if (!album) {
+        res.status(404).json({ ok: false, error: 'Album kegiatan tidak ditemukan.' });
+        req.resume();
+        return;
+      }
+      const dirs = media.ensureAlbumDirs(album.folderName);
+      if (!dirs) {
+        res.status(400).json({ ok: false, error: 'Folder album tidak valid.' });
+        req.resume();
+        return;
+      }
+
+      const originalName = safeDecodeHeader(req.headers['x-file-name']) || 'foto.jpg';
+      const safe = buildSafeStoredFileName(originalName, GALLERY_MEDIA_MIME_BY_EXT, 'media');
+      if (!safe) {
+        res.status(400).json({
+          ok: false,
+          error: 'Format media tidak didukung. Gunakan JPG, PNG, WebP, GIF, MP4, WebM, atau MOV.',
+        });
+        req.resume();
+        return;
+      }
+
+      const targetPath = resolveInsideBase(dirs.tempDir, safe.fileName);
+      if (!targetPath) {
+        res.status(400).json({ ok: false, error: 'Lokasi penyimpanan berkas tidak valid.' });
+        req.resume();
+        return;
+      }
+
+      try {
+        const { sizeBytes } = await streamBodyToFile(req, targetPath, MAX_GALLERY_MEDIA_BYTES);
+        res.status(201).json({
+          ok: true,
+          fileName: safe.fileName,
+          mimeType: safe.mimeType,
+          sizeBytes,
+          bucket: 'temp',
+          url: `/api/media/gallery/${encodeURIComponent(album.folderName)}/temp/${encodeURIComponent(safe.fileName)}`,
+        });
+      } catch (err) {
+        const typed = err as Error & { status?: number };
+        res.status(typed.status || 500).json({
+          ok: false,
+          error: typed.message || 'Gagal mengunggah berkas ke arsip sementara.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/gallery/albums/:id/promote',
+    requireAuthArea('gallery'),
+    (req: AuthedRequest, res: Response) => {
+      const fileNames = Array.isArray(req.body?.fileNames)
+        ? req.body.fileNames.map((f: unknown) => String(f || ''))
+        : [];
+      if (fileNames.length === 0) {
+        res.status(400).json({ ok: false, error: 'Pilih minimal satu berkas untuk dipindahkan.' });
+        return;
+      }
+      const result = media.moveFilesBetweenBuckets(String(req.params.id || ''), fileNames, 'promote');
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({ ok: true, moved: result.moved, skipped: result.skipped });
+    }
+  );
+
+  app.post(
+    '/api/admin/gallery/albums/:id/demote',
+    requireAuthArea('gallery'),
+    (req: AuthedRequest, res: Response) => {
+      const fileNames = Array.isArray(req.body?.fileNames)
+        ? req.body.fileNames.map((f: unknown) => String(f || ''))
+        : [];
+      if (fileNames.length === 0) {
+        res.status(400).json({ ok: false, error: 'Pilih minimal satu berkas untuk diturunkan.' });
+        return;
+      }
+      const result = media.moveFilesBetweenBuckets(String(req.params.id || ''), fileNames, 'demote');
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({ ok: true, moved: result.moved, skipped: result.skipped });
+    }
+  );
+
+  app.post(
+    '/api/admin/gallery/albums/:id/delete-files',
+    requireAuthArea('gallery'),
+    (req: AuthedRequest, res: Response) => {
+      const bucket = req.body?.bucket === 'published' ? 'published' : 'temp';
+      const fileNames = Array.isArray(req.body?.fileNames)
+        ? req.body.fileNames.map((f: unknown) => String(f || ''))
+        : [];
+      if (fileNames.length === 0) {
+        res.status(400).json({ ok: false, error: 'Pilih minimal satu berkas untuk dihapus.' });
+        return;
+      }
+      const result = media.deleteAlbumFiles(String(req.params.id || ''), bucket, fileNames);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({ ok: true, deleted: result.deleted, skipped: result.skipped });
+    }
+  );
+
+  app.post(
+    '/api/admin/gallery/albums/:id/youtube',
+    requireAuthArea('gallery'),
+    (req: AuthedRequest, res: Response) => {
+      const result = media.addYouTubeVideo(String(req.params.id || ''), {
+        url: String(req.body?.url || ''),
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.status(201).json({ ok: true, video: result.video });
+    }
+  );
+
+  app.delete(
+    '/api/admin/gallery/albums/:id/youtube/:videoId',
+    requireAuthArea('gallery'),
+    (req: AuthedRequest, res: Response) => {
+      const result = media.removeYouTubeVideo(
+        String(req.params.id || ''),
+        String(req.params.videoId || '')
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  // ================= STORAGE MONITOR & 6-MONTH CLEANUP =================
+
+  app.get('/api/admin/storage', requireAuthArea('storage'), (_req: AuthedRequest, res: Response) => {
+    res.json({ ok: true, storage: media.getStorageSummary() });
+  });
+
+  app.post(
+    '/api/admin/gallery/cleanup',
+    requireAuthArea('storage'),
+    (_req: AuthedRequest, res: Response) => {
+      const logEntry = media.runGalleryRetentionCleanup({ trigger: 'manual' });
+      res.json({
+        ok: true,
+        result: logEntry,
+        storage: media.getStorageSummary(),
+      });
+    }
+  );
+
+  // Explicit 404 JSON for unknown API routes
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan.' });
   });
 
   const httpServer = http.createServer(app);

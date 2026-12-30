@@ -1,4 +1,4 @@
-export type UserRole = 'jemaat' | 'admin1' | 'admin2' | 'superuser';
+export type UserRole = 'jemaat' | 'admin1' | 'admin2' | 'multimedia' | 'superuser';
 
 export type PageRoute =
   | 'beranda'
@@ -6,6 +6,7 @@ export type PageRoute =
   | 'liturgi-unsur'
   | 'jadwal'
   | 'warta'
+  | 'khotbah'
   | 'nyanyian'
   | 'alkitab'
   | 'layanan'
@@ -29,7 +30,7 @@ export interface AdminAccount {
   role: UserRole;
   displayName: string;
   title: string;
-  password: string;
+  password?: string;
   permissionsSummary: string;
 }
 
@@ -312,6 +313,7 @@ export type ActivityLogCategory =
   | 'Warta'
   | 'Jadwal'
   | 'Liturgi'
+  | 'Khotbah'
   | 'Nyanyian'
   | 'Galeri'
   | 'Keuangan'
@@ -351,4 +353,108 @@ export interface PortalDataState {
   pastoralVisitations: PastoralVisitation[];
   ministryLeaders?: MinistryLeaderItem[];
   activityLogs: ActivityLogEntry[];
+}
+
+export type SermonCategory = 'Khotbah Minggu' | 'Khotbah Unsur' | 'Renungan Suara';
+
+export interface SermonEntry {
+  id: string;
+  title: string;
+  category: SermonCategory;
+  preacher: string;
+  scripture: string;
+  date: string;
+  summary: string;
+  keyPoints: string[];
+  fileName: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  audioUrl: string;
+  uploadedBy: string;
+  createdAt: string;
+}
+
+export type GalleryAlbumCategory =
+  | 'Ibadah Minggu'
+  | 'Persekutuan & Sektor'
+  | 'PAR & Pemuda'
+  | 'Diakonia & Sosial'
+  | 'Pembangunan & Lainnya';
+
+export interface GalleryYouTubeVideo {
+  id: string;
+  youtubeId: string;
+  url: string;
+  title: string;
+  addedAt: string;
+}
+
+export interface GalleryMediaFileItem {
+  fileName: string;
+  mediaType: 'image' | 'video';
+  mimeType: string;
+  sizeBytes: number;
+  mtimeIso: string;
+  ageDays: number;
+  daysRemaining: number | null;
+  expiringSoon: boolean;
+  permanent: boolean;
+  url: string;
+}
+
+export interface GalleryAlbumView {
+  id: string;
+  folderName: string;
+  title: string;
+  category: GalleryAlbumCategory;
+  date: string;
+  description: string;
+  youtubeVideos: GalleryYouTubeVideo[];
+  createdAt: string;
+  updatedAt: string;
+  publishedFiles: GalleryMediaFileItem[];
+  tempFiles?: GalleryMediaFileItem[];
+  publishedCount: number;
+  tempCount?: number;
+  coverUrl: string | null;
+}
+
+export interface CleanupLogEntry {
+  id: string;
+  checkedAt: string;
+  trigger: 'auto' | 'manual';
+  retentionDays: number;
+  deletedCount: number;
+  freedBytes: number;
+  deletedFiles: { album: string; fileName: string; ageDays: number; sizeBytes: number }[];
+}
+
+export interface CasaOsStorageSummary {
+  checkedAt: string;
+  retentionDays: number;
+  expiringSoonWindowDays: number;
+  disk: {
+    available: boolean;
+    totalBytes: number;
+    freeBytes: number;
+    usedBytes: number;
+  };
+  audio: { bytes: number; count: number };
+  galleryUpload: { bytes: number; count: number };
+  galleryTemp: { bytes: number; count: number };
+  expiringSoonCount: number;
+  expiredPendingCount: number;
+  lastCleanup: CleanupLogEntry | null;
+  cleanupHistory: CleanupLogEntry[];
+}
+
+export interface ServerAdminUser {
+  username: string;
+  role: 'superuser' | 'admin1' | 'admin2' | 'multimedia';
+  displayName: string;
+  title: string;
+  permissionsSummary: string;
+  hasPassword: boolean;
+  updatedAt: string;
 }

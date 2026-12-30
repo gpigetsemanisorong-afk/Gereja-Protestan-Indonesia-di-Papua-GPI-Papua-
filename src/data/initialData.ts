@@ -698,36 +698,40 @@ export const INITIAL_PORTAL_DATA: PortalDataState = {
       role: 'superuser',
       displayName: 'Ketua Majelis / IT',
       title: 'Super User',
-      password: 'superuser123',
       permissionsSummary:
-        'Akses penuh seluruh konten, Laporan Keuangan, Data Statistik, Google Drive/Sheets, dan Manajemen Sandi Admin.',
+        'Akses penuh seluruh konten, Laporan Keuangan, Data Statistik, Khotbah & Renungan, Galeri, CasaOS/Cloud, dan Reset Sandi Admin.',
     },
     {
       username: 'admin1',
       role: 'admin1',
       displayName: 'Sekretaris Jemaat',
       title: 'Admin 1 (Sekretaris / Warta)',
-      password: 'admin123',
       permissionsSummary:
-        'Mengelola Warta Jemaat (termasuk izin PDF), Jadwal Ibadah, Tata Ibadah Minggu, dan Galeri.',
+        'Mengelola Warta Jemaat (termasuk izin PDF), Jadwal Ibadah, Tata Ibadah Minggu, Khotbah & Renungan, dan Galeri.',
     },
     {
       username: 'admin2',
       role: 'admin2',
       displayName: 'Urusan Ibadah & Musik',
       title: 'Admin 2 (Urusan Ibadah)',
-      password: 'admin234',
       permissionsSummary:
-        'Mengelola Tata Ibadah Minggu, Jadwal Ibadah, Warta Jemaat, dan Galeri Pelayanan.',
+        'Mengelola Tata Ibadah Minggu, Jadwal Ibadah, Warta Jemaat, Khotbah & Renungan, dan Galeri Pelayanan.',
+    },
+    {
+      username: 'multimedia',
+      role: 'multimedia',
+      displayName: 'Tim Multimedia',
+      title: 'Admin Multimedia',
+      permissionsSummary:
+        'Akses khusus mengelola tab Galeri (kurasi folder kegiatan) dan Khotbah & Renungan (unggah audio).',
     },
     {
       username: 'jemaat',
       role: 'jemaat',
       displayName: 'Warga Jemaat Getsemani',
       title: 'Akses Warga Jemaat',
-      password: 'getsemani',
       permissionsSummary:
-        'Akses membaca seluruh Tata Ibadah, Kidung Pujian, Alkitab Offline, Warta Jemaat, dan Jadwal Ibadah.',
+        'Akses membaca seluruh Tata Ibadah, Kidung Pujian, Alkitab Offline, Khotbah & Renungan, Warta Jemaat, dan Jadwal Ibadah.',
     },
   ],
   syncConfig: {
